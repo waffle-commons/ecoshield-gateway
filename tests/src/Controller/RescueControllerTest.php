@@ -10,11 +10,18 @@ use App\Shield\ResponseCache;
 use AppTests\Helper\RecordingClient;
 use AppTests\Helper\StubConfig;
 use AppTests\Helper\StubConnectionPool;
+use AppTests\Helper\WarningRecorder;
+use LogicException;
+use PDOException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
+use Throwable;
+use TypeError;
 use Waffle\Commons\Cache\Adapter\ArrayCache;
 use Waffle\Commons\Http\Factory\RequestFactory;
 use Waffle\Commons\Http\Factory\ResponseFactory;
@@ -92,6 +99,7 @@ final class RescueControllerTest extends TestCase
         ResponseCache $shield = new ResponseCache(new ArrayCache(), new StreamFactory()),
         array $config = self::OPEN,
         ?RecordingClient $monolith = null,
+        LoggerInterface $logger = new NullLogger(),
     ): ResponseInterface {
         return $this->controller()->user(
             $id,
@@ -100,6 +108,7 @@ final class RescueControllerTest extends TestCase
             $shield,
             new StubConfig($config),
             self::proxy($monolith ?? self::monolith()),
+            $logger,
         );
     }
 
@@ -244,6 +253,56 @@ final class RescueControllerTest extends TestCase
         // Aucune trace, aucun DSN, aucun message du pilote : un 503 qui raconte
         // la topologie interne est une fuite d'information.
         self::assertStringNotContainsString('no healthy connection', $body);
+    }
+
+    #[Test]
+    public function an_unreachable_database_is_reported_as_a_warning(): void
+    {
+        $logger = new WarningRecorder();
+
+        $response = $this->user('abc-123', new StubConnectionPool(unreachable: true), logger: $logger);
+
+        self::assertSame(503, $response->getStatusCode());
+        // Le 503 ne dit rien au client ; le journal, lui, dit pourquoi.
+        self::assertCount(1, $logger->warnings);
+    }
+
+    #[Test]
+    public function a_driver_error_degrades_to_503_with_a_warning(): void
+    {
+        $logger = new WarningRecorder();
+
+        $response = $this->user(
+            'abc-123',
+            new StubConnectionPool(failure: new PDOException('SQLSTATE[08006]: connection lost')),
+            logger: $logger,
+        );
+
+        self::assertSame(503, $response->getStatusCode());
+        self::assertCount(1, $logger->warnings);
+        self::assertStringNotContainsString('SQLSTATE', (string) $response->getBody());
+    }
+
+    /**
+     * @return iterable<string, array{Throwable}>
+     */
+    public static function programmingErrors(): iterable
+    {
+        yield 'TypeError' => [new TypeError('a bug in the lookup')];
+        yield 'LogicException' => [new LogicException('a bug in the lookup')];
+    }
+
+    /**
+     * Un bogue n'est pas une base indisponible : il remonte jusqu'à
+     * ErrorHandlerMiddleware au lieu de se déguiser en 503.
+     */
+    #[Test]
+    #[DataProvider('programmingErrors')]
+    public function a_programming_error_is_never_disguised_as_an_unavailable_database(Throwable $error): void
+    {
+        $this->expectExceptionObject($error);
+
+        $this->user('abc-123', new StubConnectionPool(failure: $error));
     }
 
     #[Test]

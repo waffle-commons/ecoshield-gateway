@@ -8,11 +8,13 @@ use App\Exception\GatewayException;
 use App\Proxy\ProxyController;
 use App\Shield\ResponseCache;
 use PDO;
+use PDOException;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
-use Throwable;
+use Psr\Log\LoggerInterface;
 use Waffle\Commons\Contracts\Config\ConfigInterface;
 use Waffle\Commons\Contracts\Data\Connection\RelationalConnectionPoolInterface;
+use Waffle\Commons\Contracts\Data\Exception\DatabaseExceptionInterface;
 use Waffle\Commons\Contracts\Routing\Attribute\Route;
 use Waffle\Commons\Contracts\Routing\Constant as Routing;
 use Waffle\Commons\Contracts\Security\Attribute\PublicAccess;
@@ -142,6 +144,7 @@ final class RescueController extends BaseController
         ResponseCache $shield,
         ConfigInterface $config,
         ProxyController $proxy,
+        LoggerInterface $logger,
     ): ResponseInterface {
         if (!self::enabled($config, 'gateway.rescue.enabled')) {
             return $this->relay($request, $proxy, $shield);
@@ -171,11 +174,17 @@ final class RescueController extends BaseController
                     $user = $row;
                 }
             }
-        } catch (Throwable) {
-            // Aucune base configurée, ou injoignable. 503 plutôt qu'une trace :
-            // la passerelle reste parfaitement capable de proxyfier et de servir
-            // son cache, et seule CETTE route est privée de sa source. C'est ce
-            // qui permet à la démonstration par défaut de tourner sans PostgreSQL.
+        } catch (DatabaseExceptionInterface|PDOException $unavailable) {
+            // Aucune base configurée, injoignable, ou une erreur du pilote. 503
+            // plutôt qu'une trace : la passerelle reste parfaitement capable de
+            // proxyfier et de servir son cache, et seule CETTE route est privée de
+            // sa source. C'est ce qui permet à la démonstration par défaut de
+            // tourner sans PostgreSQL. Le client n'en apprend rien ; le journal,
+            // si. Tout le reste est un bogue, et remonte à ErrorHandlerMiddleware.
+            $logger->warning('Rescued route database unavailable; answering 503.', [
+                'exception' => $unavailable,
+            ]);
+
             return $this->jsonResponse(data: [
                 'error' => 'database_unavailable',
                 'detail' => 'Aucune source de données joignable pour cette route reprise.',

@@ -6,10 +6,12 @@ namespace AppTests\Helper;
 
 use PDO;
 use RuntimeException;
+use Throwable;
 use Waffle\Commons\Contracts\Data\Connection\ConnectionInterface;
 use Waffle\Commons\Contracts\Data\Connection\ConnectionKind;
 use Waffle\Commons\Contracts\Data\Connection\PdoConnectionInterface;
 use Waffle\Commons\Contracts\Data\Connection\RelationalConnectionPoolInterface;
+use Waffle\Commons\Data\Exception\DatabaseException;
 
 /**
  * Pool de connexions de test, adossé à un SQLite en mémoire.
@@ -32,6 +34,7 @@ final class StubConnectionPool implements RelationalConnectionPoolInterface
     /**
      * @param array<int, array{id: string, email: string}> $rows Lignes à amorcer.
      * @param bool $unreachable Simule une base absente ou injoignable.
+     * @param ?Throwable $failure Toute autre panne, levée à l'emprunt (le pilote, un bogue).
      */
     public function __construct(
         array $rows = [],
@@ -39,6 +42,7 @@ final class StubConnectionPool implements RelationalConnectionPoolInterface
         // en propriété créerait un champ que rien ne relit ensuite, ce que
         // l'analyseur signale à juste titre.
         bool $unreachable = false,
+        private readonly ?Throwable $failure = null,
     ) {
         if ($unreachable) {
             $this->pdo = null;
@@ -67,10 +71,15 @@ final class StubConnectionPool implements RelationalConnectionPoolInterface
     #[\Override]
     public function acquire(): PdoConnectionInterface
     {
+        if ($this->failure !== null) {
+            throw $this->failure;
+        }
+
         if ($this->pdo === null) {
-            // Le pool réel lève quand aucune connexion saine ne peut être
-            // établie. Le contrôleur doit répondre 503 plutôt que de propager.
-            throw new RuntimeException('no healthy connection');
+            // Le pool réel lève l'exception de contrat du composant data quand
+            // aucune connexion saine ne peut être établie : le contrôleur répond
+            // 503 plutôt que de propager.
+            throw new DatabaseException('no healthy connection');
         }
 
         return new StubPdoConnection($this->pdo);

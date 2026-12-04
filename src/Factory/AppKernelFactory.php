@@ -13,6 +13,7 @@ use App\Shield\ResponseCache;
 use Psr\Http\Message\RequestFactoryInterface;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\StreamFactoryInterface;
+use Psr\Log\LoggerInterface;
 use RuntimeException;
 use Waffle\Commons\Cache\Factory\CacheFactory;
 use Waffle\Commons\Config\Config;
@@ -100,8 +101,10 @@ final class AppKernelFactory
         $container->set(ConfigInterface::class, $config);
 
         // Le journal sert dès le client amont : le disjoncteur y signale une panne
-        // de son stockage (il laisse alors passer).
+        // de son stockage (il laisse alors passer). Enregistré, il parvient aussi
+        // aux routes reprises, qui y consignent une base indisponible.
         $logger = new StreamLogger();
+        $container->set(LoggerInterface::class, $logger);
 
         // --- Le client amont --------------------------------------------------
         // Délais bornés, reprises des seules méthodes idempotentes, disjoncteur

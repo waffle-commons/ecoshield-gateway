@@ -152,6 +152,27 @@ final class BootSmokeTest extends TestCase
         self::assertSame('ecoshield-gateway', $payload['served_by']);
     }
 
+    /**
+     * Une route reprise privée de sa base répond 503 dans le vrai pipeline : son
+     * journal lui vient du conteneur, et l'exception du pool réel est bien celle
+     * qu'elle attend.
+     */
+    #[Test]
+    public function a_rescued_read_without_its_database_answers_503_through_the_real_pipeline(): void
+    {
+        // Rien n'écoute sur ce port : le refus est immédiat, et aucune base réelle n'est jointe.
+        $kernel = self::kernel(['ECOSHIELD_RESCUE' => '1', 'DB_HOST' => '127.0.0.1', 'DB_PORT' => '1']);
+
+        $response = $kernel->handle(
+            new ServerRequestFactory()
+                ->createServerRequest('GET', 'http://localhost/api/users/abc-123', self::peer())
+                ->withHeader('Host', 'localhost'),
+        );
+
+        self::assertSame(503, $response->getStatusCode());
+        self::assertStringContainsString('database_unavailable', (string) $response->getBody());
+    }
+
     #[Test]
     public function an_untrusted_host_is_refused_before_anything_else(): void
     {
