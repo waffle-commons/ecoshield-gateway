@@ -38,7 +38,7 @@
     "minimum-stability": "beta",
     "prefer-stable": true,
     "require": {
-        "php": "^8.5",
+        "php": "^8.5.13",
         "ext-redis": "*",
         "psr/http-client": "^1.0",
         "psr/http-factory": "^1.1",

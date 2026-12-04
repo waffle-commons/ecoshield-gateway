@@ -57,6 +57,13 @@ jobs:
           extensions: redis
           tools: composer:v2
 
+      # composer.json requires php ^8.5.13: stop here, before anything installs, when
+      # setup-php resolves an older 8.5 release.
+      - name: Assert the PHP floor
+        run: |
+          php -r 'exit(PHP_VERSION_ID >= 80513 ? 0 : 1);' \
+            || { echo "::error::PHP 8.5.13 or later is required; setup-php gave $(php -r 'echo PHP_VERSION;')"; exit 1; }
+
       - name: Validate composer.json
         run: composer validate --strict
 

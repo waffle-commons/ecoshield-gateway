@@ -177,7 +177,7 @@ démonstration recherchée, une infrastructure réellement utile écrite contre 
 ### Pré-requis
 
 - Docker et Docker Compose
-- PHP 8.5 en CLI (développement local uniquement)
+- PHP 8.5.13 ou plus récent en CLI (développement local uniquement)
 
 ```bash
 git clone https://github.com/waffle-commons/ecoshield-gateway.git
