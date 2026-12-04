@@ -51,6 +51,14 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
   l'amont configuré (`gateway.upstream`) en est exempté, par son nom ou, pour une adresse littérale, par
   la plage qui ne contient qu'elle. Toute autre adresse non publique est refusée avant la connexion.
 
+### Modifié
+
+- M-gateway-01 (LOW, ecoshield-gateway).
+- M-gateway-10 (INFO, ecoshield-gateway).
+- **Le proxy confie la cible et la piste de transfert à deux collaborateurs** (`UpstreamTarget`,
+  `ForwardedHeaders`) ; ses invariants restent vérifiés de bout en bout, chaque cas passant par
+  `ProxyController::proxy()`.
+
 ---
 
 ## [0.2.0] — 2026-11
