@@ -1,0 +1,33 @@
+# Dependabot version updates for the gateway, on the policy of the framework's
+# components (component-template).
+# Reference: https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
+#
+#   - Bumps stay within the current major: a major upgrade is a reviewed decision.
+#   - `waffle-commons/*` moves only after a framework release ships, with the
+#     gates and the lab re-run on that release (README, the version ladder), never
+#     through Dependabot.
+#   - Actions are pinned to commits; Dependabot proposes the new commit and keeps
+#     the version comment in step.
+
+version: 2
+updates:
+  - package-ecosystem: "composer"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "waffle-commons/*"
+    labels:
+      - "dependencies"
+      - "automated"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    labels:
+      - "dependencies"
+      - "ci"

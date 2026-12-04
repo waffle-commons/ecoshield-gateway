@@ -39,6 +39,7 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 - S-A02-02 (MEDIUM, ecoshield-gateway).
 - S-A02-03 (LOW, ecoshield-gateway).
 - S-A02-10 (MEDIUM, ecoshield-gateway).
+- S-A03-03 (MEDIUM, ecoshield-gateway).
 - **Le pool Redis de l'état partagé borne chaque lecture à une seconde** (RFC-023 §3.2) : sa fabrique
   redevient celle du squelette du framework.
 - **Le client amont garde le garde SSRF du framework**, actif par défaut depuis `0.1.0-beta8` : seul
