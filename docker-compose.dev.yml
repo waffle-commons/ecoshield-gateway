@@ -29,5 +29,7 @@ services:
     environment:
       APP_ENV: dev
       APP_DEBUG: 'true'
+      # En développement, les routes de démonstration sont ouvertes.
+      ECOSHIELD_RESCUE: '1'
     volumes:
       - ./:/app

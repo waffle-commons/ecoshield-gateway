@@ -21,6 +21,8 @@
 services:
   gateway:
     environment:
+      # Le laboratoire montre la route reprise : il ouvre les routes de démonstration.
+      ECOSHIELD_RESCUE: '1'
       DB_DRIVER: 'pgsql'
       DB_HOST: 'lab-postgres'
       DB_PORT: '5432'

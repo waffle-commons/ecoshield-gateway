@@ -115,6 +115,10 @@ gateway:
   trusted_proxies: '%env(TRUSTED_PROXIES)%'
 
   rescue:
+    # Les routes de démonstration (`/api/products/{id}`, `/api/users/{id}`) :
+    # fermées tant que la variable n'est pas vraie, elles relaient alors au
+    # monolithe comme toute autre route. Le banc et le laboratoire les ouvrent.
+    enabled: '%env(ECOSHIELD_RESCUE)%'
     # Le Shield sert aussi les routes reprises (`/api/users/{id}`) : un hit ne
     # touche pas la base. Le banc le coupe (app_bench.yaml).
     cache: true

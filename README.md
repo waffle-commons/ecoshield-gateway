@@ -198,7 +198,7 @@ livrable.
 
 ```bash
 curl localhost:8099/__ecoshield/health   # sonde : la PASSERELLE seule, pas l'amont
-curl localhost:8099/api/products/42      # route reprise, servie par le worker
+curl localhost:8099/api/products/42      # route de démonstration : fermée par défaut, relayée au monolithe
 curl -i localhost:8099/api/catalogue     # proxyfiée + cache (en-tête X-EcoShield-Cache)
 ```
 
@@ -231,8 +231,8 @@ nombreuses, et leur statut est explicite — il faut savoir lesquelles retirer a
 |---|---|---|
 | `GET /__ecoshield/health` | **exploitation** | Sonde de vivacité. Rend compte de **la passerelle seule** : elle ne doit pas se déclarer malade parce que l'amont est tombé. |
 | `GET /__ecoshield/memory` | **diagnostic, fermée par défaut** | Publie le tas PHP du worker. Ouverte uniquement si `ECOSHIELD_DIAGNOSTICS` est vrai ; répond 404 sinon. Publier son empreinte mémoire en permanence renseignerait un attaquant sur l'effet de ses requêtes. |
-| `GET /api/products/{id}` | **démonstration** | Route reprise à charge utile **statique**. Elle illustre le coût du chemin, pas un domaine métier. |
-| `GET /api/users/{id}` | **démonstration** | Route reprise servant de la **vraie donnée**, via le pool relationnel, **derrière le Shield** : un hit ne touche pas la base. Elle lit une table `users` que **seul le jeu d'amorçage du banc** alimente : sans base configurée, le pool étant paresseux, elle répond **503**, jamais mis en cache, et le reste de la passerelle fonctionne normalement. |
+| `GET /api/products/{id}` | **démonstration, fermée par défaut** | Ouverte uniquement si `ECOSHIELD_RESCUE` est vrai (le banc, le laboratoire, `docker-compose.dev.yml`) ; fermée, la requête est relayée au monolithe comme toute autre. Route reprise à charge utile **statique**. Elle illustre le coût du chemin, pas un domaine métier. |
+| `GET /api/users/{id}` | **démonstration, fermée par défaut** | Même drapeau que la précédente. Route reprise servant de la **vraie donnée**, via le pool relationnel, **derrière le Shield** : un hit ne touche pas la base. Elle lit une table `users` que **seul le jeu d'amorçage du banc** alimente : sans base configurée, le pool étant paresseux, elle répond **503**, jamais mis en cache, et le reste de la passerelle fonctionne normalement. |
 | `{path}` *(toutes méthodes)* | **cœur du produit** | Attrape-tout de priorité minimale : Shield puis proxy vers le monolithe, par le client résilient (délais bornés, reprises des seules méthodes idempotentes, disjoncteur). C'est la route qui ne se retire pas. |
 
 **Toutes les routes passent par le limiteur de débit**, sondes comprises : 600 requêtes par minute

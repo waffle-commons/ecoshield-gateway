@@ -34,6 +34,10 @@ services:
       # passerelle publie elle-même son port ; derrière un répartiteur, le
       # renseigner, sinon tous les clients partagent le seau du limiteur.
       TRUSTED_PROXIES: '${TRUSTED_PROXIES:-}'
+      # Routes de démonstration (`/api/products/{id}`, `/api/users/{id}`) :
+      # fermées par défaut, elles relaient au monolithe comme toute autre route.
+      # `ECOSHIELD_RESCUE=1 docker compose up -d` les ouvre pour une démonstration.
+      ECOSHIELD_RESCUE: '${ECOSHIELD_RESCUE:-}'
       # Nombre de requêtes servies avant recyclage du worker. Le laisser élevé
       # est le point : un worker qui se recycle rarement est un worker dont le
       # framework reste chaud.

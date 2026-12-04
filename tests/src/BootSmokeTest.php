@@ -21,8 +21,9 @@ use Waffle\Commons\Http\Factory\ServerRequestFactory;
  * mal ordonné — exactement le genre de panne qu'un contrôleur testé en direct ne
  * verra jamais, puisqu'il court-circuite le pipeline.
  *
- * L'amont n'est jamais touché : seules les routes reprises sont exercées, et
- * l'amont configuré pointe volontairement vers un hôte invalide. Redis l'est,
+ * L'amont configuré pointe volontairement vers un hôte invalide : seules les
+ * routes reprises répondent, et la seule requête relayée (une route de
+ * démonstration fermée) prouve qu'elle part vers le proxy, sans réponse. Redis l'est,
  * parce que le limiteur voit tout le trafic ; chaque requête vient d'une adresse
  * tirée au hasard, pour ne jamais hériter du seau d'une exécution précédente.
  */
@@ -58,9 +59,33 @@ final class BootSmokeTest extends TestCase
     }
 
     #[Test]
-    public function a_rescued_route_is_resolved_by_the_router(): void
+    public function the_default_configuration_relays_the_demonstration_routes(): void
     {
         $kernel = AppKernelFactory::create(env: 'dev', debug: true);
+
+        $response = $kernel->handle(
+            new ServerRequestFactory()
+                ->createServerRequest('GET', 'http://localhost/api/products/42', self::peer())
+                ->withHeader('Host', 'localhost'),
+        );
+
+        // Sans ECOSHIELD_RESCUE, la requête part vers le monolithe, dont l'amont
+        // est mort ici : la réponse vient du proxy, jamais du worker.
+        self::assertNotSame(200, $response->getStatusCode());
+        self::assertStringNotContainsString('"served_by"', (string) $response->getBody());
+    }
+
+    #[Test]
+    public function a_rescued_route_is_resolved_by_the_router(): void
+    {
+        // Le banc et le laboratoire ouvrent les routes de démonstration. La
+        // configuration lit l'environnement une fois, à l'assemblage.
+        putenv('ECOSHIELD_RESCUE=1');
+        try {
+            $kernel = AppKernelFactory::create(env: 'dev', debug: true);
+        } finally {
+            putenv('ECOSHIELD_RESCUE');
+        }
 
         $response = $kernel->handle(
             new ServerRequestFactory()

@@ -59,6 +59,8 @@ services:
       # Ouvre `/__ecoshield/memory`. Fermée partout ailleurs, y compris dans le
       # compose par défaut : c'est une sonde de banc, pas un point d'accès.
       ECOSHIELD_DIAGNOSTICS: '1'
+      # Ouvre les routes de démonstration : ce sont les paires mesurées du banc.
+      ECOSHIELD_RESCUE: '1'
       # Base de données du banc. Le pool est PARESSEUX : sans ces variables, la
       # passerelle démarre exactement comme avant et la route de lecture répond
       # 503 sans jamais tenter de connexion. C'est ce qui permet d'ajouter une

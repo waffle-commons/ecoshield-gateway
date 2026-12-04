@@ -5,17 +5,22 @@ declare(strict_types=1);
 namespace AppTests\Controller;
 
 use App\Controller\RescueController;
+use App\Proxy\ProxyController;
 use App\Shield\ResponseCache;
+use AppTests\Helper\RecordingClient;
 use AppTests\Helper\StubConfig;
 use AppTests\Helper\StubConnectionPool;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Waffle\Commons\Cache\Adapter\ArrayCache;
+use Waffle\Commons\Http\Factory\RequestFactory;
 use Waffle\Commons\Http\Factory\ResponseFactory;
 use Waffle\Commons\Http\Factory\ServerRequestFactory;
 use Waffle\Commons\Http\Factory\StreamFactory;
+use Waffle\Commons\Http\Factory\UriFactory;
 
 /**
  * Pilier 1 : les routes reprises se servent sans jamais toucher au legacy.
@@ -23,6 +28,9 @@ use Waffle\Commons\Http\Factory\StreamFactory;
 #[CoversClass(RescueController::class)]
 final class RescueControllerTest extends TestCase
 {
+    /** Ouvre les routes de démonstration, comme le banc et le laboratoire (`ECOSHIELD_RESCUE`). */
+    private const array OPEN = ['gateway.rescue.enabled' => '1'];
+
     private function controller(): RescueController
     {
         $controller = new RescueController();
@@ -32,8 +40,49 @@ final class RescueControllerTest extends TestCase
     }
 
     /**
-     * La route de lecture reprise, telle que le répartiteur l'appelle : la
-     * requête, le pool, le Shield et la configuration (Shield actif par défaut).
+     * Le monolithe : il garde la dernière requête reçue et rend toujours la même réponse.
+     */
+    private static function monolith(): RecordingClient
+    {
+        return new RecordingClient(
+            new ResponseFactory()
+                ->createResponse(200)
+                ->withHeader('Content-Type', 'application/json')
+                ->withBody(new StreamFactory()->createStream('{"served_by":"legacy-monolith"}')),
+        );
+    }
+
+    private static function proxy(RecordingClient $monolith): ProxyController
+    {
+        return new ProxyController(
+            client: $monolith,
+            requestFactory: new RequestFactory(),
+            upstream: new UriFactory()->createUri('http://legacy.internal:80'),
+        );
+    }
+
+    /**
+     * La route de démonstration statique, telle que le répartiteur l'appelle (ouverte par défaut ici).
+     *
+     * @param array<string, string> $config
+     */
+    private function product(
+        string $id,
+        array $config = self::OPEN,
+        ?RecordingClient $monolith = null,
+    ): ResponseInterface {
+        return $this->controller()->product(
+            $id,
+            new ServerRequestFactory()->createServerRequest('GET', 'http://localhost/api/products/' . $id),
+            new StubConfig($config),
+            self::proxy($monolith ?? self::monolith()),
+            new ResponseCache(new ArrayCache(), new StreamFactory()),
+        );
+    }
+
+    /**
+     * La route de lecture reprise, telle que le répartiteur l'appelle : la requête, le pool, le Shield, la
+     * configuration (routes ouvertes et Shield actif par défaut) et le proxy.
      *
      * @param array<string, string> $config
      */
@@ -41,7 +90,8 @@ final class RescueControllerTest extends TestCase
         string $id,
         StubConnectionPool $pool,
         ResponseCache $shield = new ResponseCache(new ArrayCache(), new StreamFactory()),
-        array $config = [],
+        array $config = self::OPEN,
+        ?RecordingClient $monolith = null,
     ): ResponseInterface {
         return $this->controller()->user(
             $id,
@@ -49,6 +99,7 @@ final class RescueControllerTest extends TestCase
             $pool,
             $shield,
             new StubConfig($config),
+            self::proxy($monolith ?? self::monolith()),
         );
     }
 
@@ -70,7 +121,8 @@ final class RescueControllerTest extends TestCase
     #[Test]
     public function a_rescued_route_is_served_by_the_gateway(): void
     {
-        $response = $this->controller()->product('42');
+        $monolith = self::monolith();
+        $response = $this->product('42', monolith: $monolith);
 
         self::assertSame(200, $response->getStatusCode());
 
@@ -78,6 +130,67 @@ final class RescueControllerTest extends TestCase
         $payload = json_decode((string) $response->getBody(), associative: true, flags: JSON_THROW_ON_ERROR);
         self::assertSame('42', $payload['id']);
         self::assertSame('ecoshield-gateway', $payload['served_by']);
+        self::assertNull($monolith->lastRequest(), 'une route ouverte ne touche jamais le monolithe');
+    }
+
+    /**
+     * Ce qui laisse les routes de démonstration fermées : le défaut (variable absente, celui du compose de
+     * production) et toute valeur fausse.
+     *
+     * @return iterable<string, array{array<string, string>}>
+     */
+    public static function closedConfigurations(): iterable
+    {
+        yield 'variable absente' => [[]];
+        yield 'vide' => [['gateway.rescue.enabled' => '']];
+        yield '0' => [['gateway.rescue.enabled' => '0']];
+        yield 'false' => [['gateway.rescue.enabled' => 'false']];
+        yield 'off' => [['gateway.rescue.enabled' => 'off']];
+    }
+
+    /**
+     * Fermées, les routes de démonstration relaient la requête au monolithe, comme l'attrape-tout : la passerelle ne
+     * masque aucune route du legacy, et la base n'est jamais lue.
+     *
+     * @param array<string, string> $config
+     */
+    #[Test]
+    #[DataProvider('closedConfigurations')]
+    public function closed_demonstration_routes_relay_to_the_monolith(array $config): void
+    {
+        $products = self::monolith();
+        $product = $this->product('42', $config, $products);
+
+        self::assertSame('{"served_by":"legacy-monolith"}', (string) $product->getBody());
+        $sent = $products->lastRequest();
+        self::assertNotNull($sent);
+        self::assertSame('/api/products/42', $sent->getUri()->getPath());
+
+        // Une base injoignable : si la route la lisait, elle répondrait 503.
+        $users = self::monolith();
+        $user = $this->user('abc-123', new StubConnectionPool(unreachable: true), config: $config, monolith: $users);
+
+        self::assertSame(200, $user->getStatusCode());
+        self::assertSame('{"served_by":"legacy-monolith"}', (string) $user->getBody());
+        $sent = $users->lastRequest();
+        self::assertNotNull($sent);
+        self::assertSame('/api/users/abc-123', $sent->getUri()->getPath());
+    }
+
+    #[Test]
+    public function a_closed_demonstration_route_goes_through_the_shield_like_the_catch_all(): void
+    {
+        $shield = new ResponseCache(new ArrayCache(), new StreamFactory());
+        $closed = ['gateway.rescue.enabled' => '0'];
+
+        $first = $this->user('abc-123', new StubConnectionPool(unreachable: true), $shield, $closed);
+        self::assertSame('MISS', $first->getHeaderLine('X-EcoShield-Cache'));
+
+        $monolith = self::monolith();
+        $second = $this->user('abc-123', new StubConnectionPool(unreachable: true), $shield, $closed, $monolith);
+
+        self::assertSame('HIT', $second->getHeaderLine('X-EcoShield-Cache'));
+        self::assertNull($monolith->lastRequest(), 'un hit ne touche pas le monolithe');
     }
 
     #[Test]
@@ -183,7 +296,7 @@ final class RescueControllerTest extends TestCase
         // La configuration du banc : la lecture comparée doit rester la même
         // requête des deux côtés, jamais un hit contre une requête en base.
         $shield = new ResponseCache(new ArrayCache(), new StreamFactory());
-        $off = ['gateway.rescue.cache' => 'false'];
+        $off = [...self::OPEN, 'gateway.rescue.cache' => 'false'];
         $first = $this->user(
             'abc-123',
             new StubConnectionPool([

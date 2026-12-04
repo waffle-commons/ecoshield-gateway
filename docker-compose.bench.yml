@@ -11,6 +11,11 @@
 #   docker compose -f docker-compose.yml -f docker-compose.bench.yml up -d --build
 #   ./bench/ladder.sh
 services:
+  # Le banc mesure les routes de démonstration : il les ouvre.
+  gateway:
+    environment:
+      ECOSHIELD_RESCUE: '1'
+
   legacy-nginx:
     ports:
       - '${LEGACY_PORT:-8098}:80'

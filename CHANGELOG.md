@@ -23,6 +23,17 @@ La trajectoire suit la maturité de la passerelle, pas le calendrier du framewor
 
 ---
 
+## [Non publié]
+
+En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publication
+(`bin/framework-local.sh`).
+
+### Sécurité
+
+- S-A01-09.
+
+---
+
 ## [0.2.0] — 2026-11
 
 _Alpha, construite et vérifiée sur les paquets `waffle-commons` **`0.1.0-beta7`** publiés sur Packagist

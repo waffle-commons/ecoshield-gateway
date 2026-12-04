@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Exception\GatewayException;
+use App\Proxy\ProxyController;
 use App\Shield\ResponseCache;
 use PDO;
 use Psr\Http\Message\ResponseInterface;
@@ -32,6 +34,13 @@ use Waffle\Exception\RenderingException;
  * relecture de configuration, pas de reconstruction de conteneur — le coût de
  * démarrage que PHP-FPM paie à chaque requête, celui que la page d'accueil
  * annonce diviser par cinq.
+ *
+ * Les deux routes de démonstration, `product()` et `user()`, sont **fermées par
+ * défaut** : elles ne répondent que si l'exploitant les ouvre
+ * (`ECOSHIELD_RESCUE`, que seuls le banc et le laboratoire posent). Fermées,
+ * elles relaient la requête au monolithe exactement comme l'attrape-tout : la
+ * configuration de production ne masque aucune route du legacy. Une reprise
+ * réelle ajoute SES routes ici, sans ce drapeau.
  *
  * `#[PublicAccess]` : une passerelle d'infrastructure ne porte pas d'ABAC ; sans
  * cet opt-out explicite, le SecureContainer fail-closed répondrait 403.
@@ -71,11 +80,21 @@ final class RescueController extends BaseController
      * chercher la donnée via `waffle-commons/data`.
      *
      * @throws RenderingException
+     * @throws GatewayException Fermée, quand la requête ne peut pas être relayée.
      */
     #[Route(path: 'api/products/{id}', methods: [Routing::METHOD_GET], name: 'product')]
     #[PublicAccess]
-    public function product(string $id): ResponseInterface
-    {
+    public function product(
+        string $id,
+        ServerRequestInterface $request,
+        ConfigInterface $config,
+        ProxyController $proxy,
+        ResponseCache $shield,
+    ): ResponseInterface {
+        if (!self::enabled($config, 'gateway.rescue.enabled')) {
+            return $this->relay($request, $proxy, $shield);
+        }
+
         return $this->jsonResponse(data: [
             'id' => $id,
             'name' => 'Produit ' . $id,
@@ -112,6 +131,7 @@ final class RescueController extends BaseController
      * requête des deux côtés.
      *
      * @throws RenderingException
+     * @throws GatewayException Fermée, quand la requête ne peut pas être relayée.
      */
     #[Route(path: 'api/users/{id}', methods: [Routing::METHOD_GET], name: 'user')]
     #[PublicAccess]
@@ -121,7 +141,12 @@ final class RescueController extends BaseController
         RelationalConnectionPoolInterface $pool,
         ResponseCache $shield,
         ConfigInterface $config,
+        ProxyController $proxy,
     ): ResponseInterface {
+        if (!self::enabled($config, 'gateway.rescue.enabled')) {
+            return $this->relay($request, $proxy, $shield);
+        }
+
         $shielded = $config->getBool('gateway.rescue.cache') !== false;
         if ($shielded) {
             $cached = $shield->lookup($request, $this->responseFactory->createResponse());
@@ -211,12 +236,7 @@ final class RescueController extends BaseController
     #[PublicAccess]
     public function memory(ConfigInterface $config): ResponseInterface
     {
-        // `%env(...)%` rend une CHAÎNE, ou `null` quand la variable n'est pas
-        // définie : `getBool()` lèverait sur "1" plutôt que de le lire. La
-        // lecture suit donc celle de `public/index.php` pour `APP_DEBUG`, et
-        // l'absence vaut fermeture.
-        $flag = $config->getString('gateway.diagnostics');
-        if ($flag === null || !filter_var($flag, FILTER_VALIDATE_BOOL)) {
+        if (!self::enabled($config, 'gateway.diagnostics')) {
             return $this->jsonResponse(data: [
                 'error' => 'not_found',
                 'detail' => 'La sonde de diagnostic est fermée (ECOSHIELD_DIAGNOSTICS).',
@@ -229,5 +249,40 @@ final class RescueController extends BaseController
             'peak_bytes' => memory_get_peak_usage(),
             'peak_real_bytes' => memory_get_peak_usage(real_usage: true),
         ]);
+    }
+
+    /**
+     * Un drapeau d'exploitation lu depuis l'environnement.
+     *
+     * `%env(...)%` rend une CHAÎNE, ou `null` quand la variable n'est pas
+     * définie : `getBool()` lèverait sur "1" plutôt que de le lire. La lecture
+     * suit donc celle de `public/index.php` pour `APP_DEBUG`, et l'absence vaut
+     * fermeture.
+     */
+    private static function enabled(ConfigInterface $config, string $key): bool
+    {
+        $flag = $config->getString($key);
+
+        return $flag !== null && filter_var($flag, FILTER_VALIDATE_BOOL);
+    }
+
+    /**
+     * Le chemin de l'attrape-tout ({@see GatewayController::proxy()}) : le
+     * Shield d'abord, puis le monolithe.
+     *
+     * @throws GatewayException Quand le message entrant est impossible à relayer
+     *                          sans risque, ou que l'amont est injoignable.
+     */
+    private function relay(
+        ServerRequestInterface $request,
+        ProxyController $proxy,
+        ResponseCache $shield,
+    ): ResponseInterface {
+        $cached = $shield->lookup($request, $this->responseFactory->createResponse());
+        if ($cached instanceof ResponseInterface) {
+            return $cached;
+        }
+
+        return $shield->store($request, $proxy->proxy($request));
     }
 }
