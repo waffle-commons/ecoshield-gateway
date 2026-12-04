@@ -24,11 +24,21 @@ use Waffle\Commons\Contracts\Cache\Exception\CacheBackendUnavailableExceptionInt
  *  - **Autre chose qu'un GET/HEAD.** Une écriture n'a pas de représentation
  *    réutilisable, et servir une réponse de POST à un autre client serait une
  *    fuite de données, pas une optimisation.
- *  - **Toute requête porteuse d'un `Authorization` ou d'un `Cookie`.** Ces
- *    réponses sont par défaut *privées* : les mutualiser entre clients est le
- *    grand classique du cache de passerelle, et c'est une fuite de session.
+ *  - **Toute requête porteuse d'un `Authorization`, d'un `Cookie` ou de tout
+ *    en-tête dont le nom désigne un secret** (`X-Api-Key`, `X-Auth-Token`…).
+ *    Ces réponses sont par défaut *privées* : les mutualiser entre clients est
+ *    le grand classique du cache de passerelle, et c'est une fuite de session.
  *  - **Toute réponse autre que 200**, ou portant `Set-Cookie`, `Cache-Control:
  *    no-store` ou `private` — l'amont a explicitement dit non.
+ *  - **Toute réponse qui annonce `Vary` sur un en-tête absent de la clé**, ou
+ *    `Vary: *` : sa représentation dépend de ce que la clé ne voit pas.
+ *
+ * ## Ce que la clé distingue
+ *
+ * La méthode, le schéma, l'hôte et le port demandés (le proxy les transmet à
+ * l'amont, qui peut en tirer ses liens), le chemin, la query, et les en-têtes de
+ * négociation sur lesquels une représentation varie couramment : `Accept`,
+ * `Accept-Encoding`, `Accept-Language` et `Origin`.
  *
  * ## La tension avec la mémoire constante
  *
@@ -52,7 +62,7 @@ use Waffle\Commons\Contracts\Cache\Exception\CacheBackendUnavailableExceptionInt
 final readonly class ResponseCache
 {
     /** Préfixe de clé — versionné pour qu'un changement de format n'empoisonne pas un cache existant. */
-    private const string KEY_PREFIX = 'es1.';
+    private const string KEY_PREFIX = 'es2.';
 
     /**
      * Longueur du condensat conservée dans la clé.
@@ -64,8 +74,17 @@ final readonly class ResponseCache
      */
     private const int KEY_HASH_LENGTH = 40;
 
-    /** En-têtes de requête qui rendent la réponse privée par nature. */
-    private const array PRIVATE_REQUEST_HEADERS = ['authorization', 'cookie'];
+    /**
+     * En-têtes de requête repris dans la clé, en minuscules. Une réponse ne peut
+     * annoncer `Vary` que sur eux (ou sur `Host`, déjà dans la clé).
+     */
+    private const array KEYED_REQUEST_HEADERS = ['accept', 'accept-encoding', 'accept-language', 'origin'];
+
+    /**
+     * Nom d'en-tête de requête qui désigne un secret : la réponse peut dépendre de
+     * qui le porte. Le filtre est large exprès — un faux positif ne coûte qu'un miss.
+     */
+    private const string CREDENTIAL_HEADER = '/auth|cookie|token|api-?key|session|secret|signature|credential|password|jwt|bearer/';
 
     public function __construct(
         private CacheInterface $cache,
@@ -189,8 +208,8 @@ final readonly class ResponseCache
             return false;
         }
 
-        foreach (self::PRIVATE_REQUEST_HEADERS as $header) {
-            if ($request->hasHeader($header)) {
+        foreach (array_keys($request->getHeaders()) as $name) {
+            if (preg_match(self::CREDENTIAL_HEADER, mb_strtolower((string) $name)) === 1) {
                 return false;
             }
         }
@@ -211,22 +230,58 @@ final readonly class ResponseCache
             }
         }
 
-        return true;
+        return !$this->variesOutsideTheKey($response);
     }
 
     /**
-     * La clé couvre méthode + cible complète : deux requêtes ne partagent une
-     * entrée que si elles demandent littéralement la même ressource.
+     * `Vary: *`, ou un `Vary` sur un en-tête que la clé ne distingue pas : la
+     * même clé couvrirait des représentations différentes.
+     */
+    private function variesOutsideTheKey(ResponseInterface $response): bool
+    {
+        foreach ($response->getHeader('Vary') as $line) {
+            foreach (explode(',', $line) as $field) {
+                $name = mb_strtolower(mb_trim($field));
+                if ($name !== '' && $name !== 'host' && !in_array($name, self::KEYED_REQUEST_HEADERS, true)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * La clé couvre la méthode, la cible complète vue du client et les en-têtes
+     * de négociation : deux requêtes ne partagent une entrée que si elles
+     * demandent littéralement la même représentation.
+     *
+     * Chaque composant est préfixé de sa longueur en octets : une valeur
+     * d'en-tête qui contient un séparateur ne reproduit pas la clé d'une autre
+     * combinaison.
      */
     private function key(ServerRequestInterface $request): string
     {
         $uri = $request->getUri();
 
-        $digest = hash('sha256', implode('|', [
+        $parts = [
             mb_strtoupper($request->getMethod()),
+            $uri->getScheme(),
+            $uri->getHost(),
+            (string) $uri->getPort(),
             $uri->getPath(),
             $uri->getQuery(),
-        ]));
+        ];
+        foreach (self::KEYED_REQUEST_HEADERS as $header) {
+            $parts[] = $request->getHeaderLine($header);
+        }
+
+        $material = '';
+        foreach ($parts as $part) {
+            $material .= mb_strlen($part, '8bit') . ':' . $part . ';';
+        }
+
+        $digest = hash('sha256', $material);
 
         return self::KEY_PREFIX . mb_substr($digest, 0, self::KEY_HASH_LENGTH);
     }

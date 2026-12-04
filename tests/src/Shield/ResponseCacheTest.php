@@ -7,6 +7,7 @@ namespace AppTests\Shield;
 use App\Shield\ResponseCache;
 use AppTests\Helper\WarningRecorder;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
@@ -124,6 +125,106 @@ final class ResponseCacheTest extends TestCase
             $shield->store($this->request(), $this->response(body: '{"anonyme":true}'));
             self::assertNull($shield->lookup($request, new ResponseFactory()->createResponse()));
         }
+    }
+
+    /**
+     * Au-delà d'`Authorization` et de `Cookie` : tout en-tête dont le nom désigne un secret.
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function credentialHeaders(): iterable
+    {
+        yield 'X-Api-Key' => ['X-Api-Key'];
+        yield 'Apikey' => ['Apikey'];
+        yield 'X-Auth-Token' => ['X-Auth-Token'];
+        yield 'Proxy-Authorization' => ['Proxy-Authorization'];
+        yield 'X-Session-Id' => ['X-Session-Id'];
+        yield 'X-Amz-Security-Token' => ['X-Amz-Security-Token'];
+        yield 'X-Hub-Signature' => ['X-Hub-Signature'];
+    }
+
+    #[Test]
+    #[DataProvider('credentialHeaders')]
+    public function a_request_carrying_a_credential_like_header_is_never_shared(string $header): void
+    {
+        $shield = $this->shield();
+        $shield->store($this->request(), $this->response(body: '{"anonyme":true}'));
+
+        $request = $this->request()->withHeader($header, 'secret');
+
+        self::assertNull($shield->lookup($request, new ResponseFactory()->createResponse()));
+        self::assertSame('BYPASS', $shield->store($request, $this->response())->getHeaderLine('X-EcoShield-Cache'));
+    }
+
+    #[Test]
+    public function a_response_that_varies_outside_the_key_is_not_stored(): void
+    {
+        $shield = $this->shield();
+
+        foreach (['User-Agent', '*', 'Accept, X-Tenant'] as $vary) {
+            $stored = $shield->store($this->request(), $this->response()->withHeader('Vary', $vary));
+
+            self::assertSame('BYPASS', $stored->getHeaderLine('X-EcoShield-Cache'), $vary);
+            self::assertNull($shield->lookup($this->request(), new ResponseFactory()->createResponse()), $vary);
+        }
+    }
+
+    #[Test]
+    public function a_response_that_varies_on_a_keyed_header_is_stored_per_variant(): void
+    {
+        $shield = $this->shield();
+        $french = $this->request()->withHeader('Accept-Language', 'fr');
+
+        $stored = $shield->store($french, $this->response(body: '{"langue":"fr"}')->withHeader(
+            'Vary',
+            'Accept-Language, Accept-Encoding',
+        ));
+        self::assertSame('MISS', $stored->getHeaderLine('X-EcoShield-Cache'));
+
+        $hit = $shield->lookup($french, new ResponseFactory()->createResponse());
+        self::assertNotNull($hit);
+        self::assertSame('{"langue":"fr"}', (string) $hit->getBody());
+
+        // Une autre langue, ou aucune : une autre entrée.
+        $english = $this->request()->withHeader('Accept-Language', 'en');
+        self::assertNull($shield->lookup($english, new ResponseFactory()->createResponse()));
+        self::assertNull($shield->lookup($this->request(), new ResponseFactory()->createResponse()));
+    }
+
+    /**
+     * Le proxy transmet l'hôte et le schéma du client (`X-Forwarded-Host`,
+     * `X-Forwarded-Proto`), dont l'amont peut tirer ses liens : deux hôtes, ou
+     * deux schémas, ne partagent jamais une entrée.
+     */
+    #[Test]
+    public function two_hosts_or_two_schemes_never_share_an_entry(): void
+    {
+        $shield = $this->shield();
+        $shield->store($this->request(uri: 'http://gw.local/catalogue'), $this->response(body: '{"lien":"gw.local"}'));
+
+        $template = new ResponseFactory()->createResponse();
+        self::assertNull($shield->lookup($this->request(uri: 'http://autre.local/catalogue'), $template));
+        self::assertNull($shield->lookup($this->request(uri: 'https://gw.local/catalogue'), $template));
+        self::assertNull($shield->lookup($this->request(uri: 'http://gw.local:8099/catalogue'), $template));
+        self::assertNotNull($shield->lookup($this->request(uri: 'http://gw.local/catalogue'), $template));
+    }
+
+    /**
+     * Les composants de la clé sont délimités sans ambiguïté : une valeur
+     * d'en-tête qui contient un séparateur ne reproduit pas la clé d'une autre
+     * combinaison d'en-têtes.
+     */
+    #[Test]
+    public function a_header_value_cannot_forge_another_variant_s_key(): void
+    {
+        $shield = $this->shield();
+        // Joints par un simple séparateur, (`a|b`, `c`) et (`a`, `b|c`) donneraient la même clé.
+        $victim = $this->request()->withHeader('Accept', 'a|b')->withHeader('Accept-Encoding', 'c');
+        $shield->store($victim, $this->response(body: '{"variante":1}')->withHeader('Vary', 'Accept, Accept-Encoding'));
+        self::assertNotNull($shield->lookup($victim, new ResponseFactory()->createResponse()));
+
+        $forged = $this->request()->withHeader('Accept', 'a')->withHeader('Accept-Encoding', 'b|c');
+        self::assertNull($shield->lookup($forged, new ResponseFactory()->createResponse()));
     }
 
     #[Test]
