@@ -55,6 +55,9 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 - **Le client amont garde le garde SSRF du framework**, actif par défaut depuis `0.1.0-beta8` : seul
   l'amont configuré (`gateway.upstream`) en est exempté, par son nom ou, pour une adresse littérale, par
   la plage qui ne contient qu'elle. Toute autre adresse non publique est refusée avant la connexion.
+- **Le disjoncteur ne compte plus que les pannes de l'amont** (502, 503, 504 et les échecs de
+  transport ; `waffle-commons/http-client` `0.1.0-beta8`, S-A06-03) : un 500 que provoque un client
+  n'ouvre plus le circuit pour tous les autres.
 - **Le monolithe Symfony du banc est consigné comme legacy volontairement figé**
   (`bench/legacy-symfony/README.md`) : son verrou garde des avis de sécurité connus, acceptés pour le
   banc et le laboratoire seuls. Les surcharges de mesure ne le publient plus que sur la boucle locale

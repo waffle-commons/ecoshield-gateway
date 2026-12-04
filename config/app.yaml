@@ -86,8 +86,9 @@ waffle:
       budget_ms: 15000
     # Disjoncteur de l'amont, état partagé dans Redis par tous les workers et
     # toutes les instances : il s'ouvre quand `failure_rate_percent` % des appels
-    # échouent (réseau ou 5xx) sur `window_seconds`, à partir de `minimum_calls`
-    # appels. Ouvert, la passerelle répond 503 sans appeler le monolithe ; après
+    # échouent (réseau, ou 502, 503 et 504) sur `window_seconds`, à partir de
+    # `minimum_calls` appels. Un 500 est une erreur de l'application, pas une panne
+    # de l'amont : un client qui en provoque n'ouvre pas le circuit pour les autres. Ouvert, la passerelle répond 503 sans appeler le monolithe ; après
     # `cool_down_seconds`, `half_open_trials` appel(s) d'essai, et un succès le
     # referme. Redis indisponible : il laisse passer, avec un avertissement.
     breaker:
