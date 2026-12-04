@@ -16,6 +16,8 @@ services:
     environment:
       ECOSHIELD_RESCUE: '1'
 
+  # Le chemin de référence du banc, sur la boucle locale seulement (`LEGACY_BIND`) :
+  # le monolithe n'est jamais publié sur un réseau partagé.
   legacy-nginx:
     ports:
-      - '${LEGACY_PORT:-8098}:80'
+      - '${LEGACY_BIND:-127.0.0.1}:${LEGACY_PORT:-8098}:80'

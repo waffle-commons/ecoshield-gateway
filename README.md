@@ -252,7 +252,8 @@ un conteneur, et chaque conteneur est borné en CPU — sans quoi la VM Docker h
 sujets et le générateur, et la mesure décrit la contention de l'hôte plutôt qu'une architecture.
 
 ```bash
-# Le monolithe Symfony du banc (application générée, non versionnée)
+# Le monolithe Symfony du banc : versionné, installé depuis son verrou, un legacy
+# volontairement figé (bench/legacy-symfony/README.md)
 bench/legacy-symfony/bootstrap.sh
 
 # La pile de mesure : conteneurs bornés, base amorcée, sonde mémoire ouverte

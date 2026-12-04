@@ -20,6 +20,9 @@ use PHPUnit\Framework\TestCase;
 #[CoversNothing]
 final class ProductionComposeTest extends TestCase
 {
+    /** Une adresse de publication sur la boucle locale : littérale, ou une variable qui y revient par défaut. */
+    private const string LOOPBACK = '/^(127\.0\.0\.1|\$\{[A-Z_]+:-127\.0\.0\.1\}):/';
+
     #[Test]
     public function the_gateway_runs_read_only_without_privileges(): void
     {
@@ -79,18 +82,61 @@ final class ProductionComposeTest extends TestCase
     }
 
     /**
-     * Le service `gateway` d'un fichier compose, les étiquettes de fusion de Compose
-     * (`!reset`, `!override`) gardées dans la valeur lue.
-     *
-     * @return array<array-key, bool|int|string|array<array-key, string|array<array-key, string|array<array-key, string>>>>
+     * Seule la passerelle est publiée au-delà de la boucle locale, dans tous les
+     * fichiers compose du dépôt. Le monolithe du banc est un legacy figé, avec ses
+     * avis de sécurité connus (bench/legacy-symfony/README.md) : ni lui ni une base
+     * ne se retrouvent sur un réseau partagé par défaut.
      */
-    private static function gateway(string $file): array
+    #[Test]
+    public function only_the_gateway_is_published_beyond_loopback(): void
+    {
+        $published = 0;
+        foreach (self::files(dirname(__DIR__, 2) . '/docker-compose*.yml') as $file) {
+            foreach (array_filter(self::services($file), is_array(...)) as $name => $service) {
+                if ($name === 'gateway' || !is_array($service['ports'] ?? null)) {
+                    continue;
+                }
+
+                // La syntaxe courte seulement : l'adresse de publication se lit dans l'entrée.
+                $ports = array_filter($service['ports'], is_string(...));
+                self::assertCount(count($service['ports']), $ports, $file . ' ' . $name);
+                foreach ($ports as $port) {
+                    self::assertMatchesRegularExpression(self::LOOPBACK, $port, $file . ' ' . $name);
+                    ++$published;
+                }
+            }
+        }
+
+        // Les surcharges de mesure publient le monolithe : sans elles, le test ne prouverait rien.
+        self::assertGreaterThanOrEqual(2, $published);
+    }
+
+    /**
+     * Les fichiers que désigne un motif, au moins un : un motif qui ne désigne plus
+     * rien rendrait le test vide sans le dire.
+     *
+     * @return list<string>
+     */
+    private static function files(string $pattern): array
+    {
+        $files = glob($pattern);
+        self::assertIsArray($files, $pattern);
+        self::assertNotSame([], $files, $pattern);
+
+        return $files;
+    }
+
+    /**
+     * Les services d'un fichier compose, les étiquettes de fusion de Compose
+     * (`!reset`, `!override`) gardées dans la valeur lue.
+     */
+    private static function services(string $path): array
     {
         $tagged = static fn(string $tag): Closure => static fn(array|string $value): array => [$tag => $value];
         // Arguments positionnels : l'extension ne déclare pas ses valeurs par défaut,
         // un argument nommé ne peut donc pas sauter `pos` et `ndocs`.
         $documents = 0;
-        $compose = yaml_parse_file(dirname(__DIR__, 2) . '/' . $file, 0, $documents, [
+        $compose = yaml_parse_file($path, 0, $documents, [
             '!reset' => $tagged('!reset'),
             '!override' => $tagged('!override'),
         ]);
@@ -98,7 +144,18 @@ final class ProductionComposeTest extends TestCase
         self::assertIsArray($compose);
         $services = $compose['services'] ?? null;
         self::assertIsArray($services);
-        $gateway = $services['gateway'] ?? null;
+
+        return $services;
+    }
+
+    /**
+     * Le service `gateway` d'un fichier compose de la racine.
+     *
+     * @return array<array-key, bool|int|string|array<array-key, string|array<array-key, string|array<array-key, string>>>>
+     */
+    private static function gateway(string $file): array
+    {
+        $gateway = self::services(dirname(__DIR__, 2) . '/' . $file)['gateway'] ?? null;
         self::assertIsArray($gateway);
 
         /** @var array<array-key, bool|int|string|array<array-key, string|array<array-key, string|array<array-key, string>>>> $gateway */

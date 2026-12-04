@@ -92,8 +92,10 @@ services:
     # Publié pour que le banc dispose d'un chemin de référence qui n'emprunte pas
     # la passerelle, mesuré sous LA MÊME topologie bornée. Comparer la passerelle
     # d'aujourd'hui aux chiffres non bornés d'hier serait comparer deux bancs.
+    # Sur la boucle locale seulement (`LEGACY_BIND`) : le monolithe est un legacy
+    # figé, avec ses avis de sécurité connus (bench/legacy-symfony/README.md).
     ports:
-      - '${LEGACY_PORT:-8098}:80'
+      - '${LEGACY_BIND:-127.0.0.1}:${LEGACY_PORT:-8098}:80'
 
   redis:
     cpus: 0.5
