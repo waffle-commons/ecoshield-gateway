@@ -69,6 +69,39 @@ final class BootSmokeTest extends TestCase
     }
 
     /**
+     * Le kernel trouve sa racine dans la configuration que la fabrique lui
+     * construit : aucune constante globale, ni dans l'amorce des tests ni dans
+     * public/index.php, et une requête traverse pourtant tout le pipeline.
+     */
+    #[Test]
+    public function the_kernel_finds_its_root_without_a_global_constant(): void
+    {
+        self::assertFalse(defined('APP_ROOT'));
+
+        $response = self::kernel()
+            ->handle(
+                new ServerRequestFactory()
+                    ->createServerRequest('GET', 'http://localhost/__ecoshield/health', self::peer())
+                    ->withHeader('Host', 'localhost'),
+            );
+
+        self::assertSame(200, $response->getStatusCode());
+    }
+
+    /**
+     * La racine vient de la fabrique, jamais du registre : une valeur du même
+     * nom dans le `.env` ou l'environnement ne déplace pas l'application.
+     */
+    #[Test]
+    public function the_root_is_the_one_the_factory_receives(): void
+    {
+        $kernel = self::kernel(['ECOSHIELD_ROOT' => '/ailleurs']);
+
+        self::assertInstanceOf(Kernel::class, $kernel);
+        self::assertSame(self::root(), $kernel->config->getString('waffle.paths.root'));
+    }
+
+    /**
      * Toute valeur d'APP_ENV autre que dev ou test compte comme une production :
      * le banc, et une faute de frappe, compris.
      *

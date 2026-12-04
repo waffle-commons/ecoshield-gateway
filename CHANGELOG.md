@@ -76,7 +76,10 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 - M-gateway-07 (LOW, ecoshield-gateway).
 - **`AppKernelFactory::create()` reçoit la racine et le registre d'environnement** que `public/index.php`
   a déjà construits, et ne relit plus ni `APP_ROOT`, ni `APP_CONFIG`, ni le `.env`, ni l'environnement
-  du processus. Le test de fumée lui passe un registre explicite.
+  du processus. Le test de fumée lui passe un registre explicite. La fabrique transmet la racine au
+  kernel par la configuration (`waffle.paths.root`) : la constante `APP_ROOT` n'est plus définie, ni par
+  `public/index.php`, ni par l'amorce des tests. L'assemblage tient en trois étapes (`buildContainer`,
+  `buildMiddleware`, `buildKernel`).
 - **La route reprise `/api/users/{id}` ne répond 503 que pour une base indisponible** (l'exception de
   contrat du composant data, ou une erreur du pilote PDO), et le consigne en avertissement dans le
   journal, que le conteneur lui fournit désormais. Toute autre erreur remonte au gestionnaire d'erreurs.

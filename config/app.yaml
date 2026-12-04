@@ -33,6 +33,11 @@ waffle:
       redis_dsn: '%env(REDIS_DSN)%'
 
   paths:
+    # La racine de l'application, où le kernel du framework la lit. Ce n'est pas
+    # une variable d'exploitation : AppKernelFactory place dans le registre la
+    # racine qu'il reçoit, par-dessus toute valeur du même nom venue du .env ou
+    # de l'environnement. Aucune constante globale n'est nécessaire.
+    root: '%env(ECOSHIELD_ROOT)%'
     controllers: 'src/Controller'
 
   cache:

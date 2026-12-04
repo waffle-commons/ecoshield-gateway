@@ -47,11 +47,64 @@ use Waffle\Commons\Security\Security;
  * amont résilient, un limiteur de débit, un cache, le pool des routes reprises,
  * un routeur, un pipeline — est ici, et rien d'autre. Chaque service câblé correspond à une
  * phrase du README.
+ *
+ * L'assemblage tient en trois étapes : le conteneur et ses services
+ * (`buildContainer`), le pipeline (`buildMiddleware`), puis le kernel qui les
+ * réunit (`buildKernel`). Ce qu'elles partagent — la configuration, le journal,
+ * les fabriques PSR-17, le cache, le contexte de sécurité — est construit une
+ * seule fois, par le constructeur.
  */
-final class AppKernelFactory
+final readonly class AppKernelFactory
 {
     /** Le dossier de configuration, sous la racine de l'application. */
     private const string CONFIG_DIR = 'config';
+
+    /**
+     * L'entrée du registre qui porte la racine jusqu'à `waffle.paths.root`
+     * (config/app.yaml), où le kernel du framework la lit : aucune constante
+     * globale n'est nécessaire. La fabrique l'écrit elle-même, par-dessus toute
+     * valeur du même nom venue du `.env` ou de l'environnement.
+     */
+    private const string ROOT_ENTRY = 'ECOSHIELD_ROOT';
+
+    private ConfigInterface $config;
+
+    private LoggerInterface $logger;
+
+    private ResponseFactory $responseFactory;
+
+    private StreamFactory $streamFactory;
+
+    private CacheInterface $cache;
+
+    private AnonymousSecurityContext $securityContext;
+
+    /**
+     * @param array<string, string> $envRegistry
+     */
+    private function __construct(
+        private string $root,
+        array $envRegistry,
+        private string $env,
+        private bool $debug,
+    ) {
+        $this->config = new Config(configDir: $root . DIRECTORY_SEPARATOR . self::CONFIG_DIR, environment: $env, env: [
+            ...$envRegistry,
+            self::ROOT_ENTRY => $root,
+        ]);
+
+        // Le journal sert dès le client amont : le disjoncteur y signale une panne
+        // de son stockage (il laisse alors passer). Enregistré, il parvient aussi
+        // aux routes reprises, qui y consignent une base indisponible.
+        $this->logger = new StreamLogger();
+        $this->responseFactory = new ResponseFactory();
+        $this->streamFactory = new StreamFactory();
+        $this->cache = new CacheFactory()->create(
+            $this->config->getString('waffle.cache.adapter') ?? 'array',
+            self::cacheOptions($this->config, $root),
+        );
+        $this->securityContext = new AnonymousSecurityContext();
+    }
 
     /**
      * La fabrique reçoit ce que le contrôleur frontal a déjà établi, et ne relit
@@ -71,40 +124,56 @@ final class AppKernelFactory
         string $env = Constant::ENV_PROD,
         bool $debug = false,
     ): KernelInterface {
-        // Toute valeur d'APP_ENV autre que dev ou test compte comme une production,
-        // le banc compris : une faute de frappe ne désarme aucune protection. Le
-        // debug y est refusé — les traces d'erreur détaillées exposeraient
-        // l'intérieur de la passerelle.
-        $production = !in_array($env, [Constant::ENV_DEV, Constant::ENV_TEST], true);
-        if ($debug && $production) {
+        // Le refus précède tout assemblage : rien n'est construit pour un
+        // environnement qui ne démarrera pas.
+        if ($debug && self::isProduction($env)) {
             throw new RuntimeException(
                 'APP_DEBUG may be on only with APP_ENV=dev or test: detailed error traces would expose internals. '
                 . 'Set APP_DEBUG=false (or 0) for this environment.',
             );
         }
 
-        $config = new Config(
-            configDir: $root . DIRECTORY_SEPARATOR . self::CONFIG_DIR,
-            environment: $env,
-            env: $envRegistry,
+        return new self($root, $envRegistry, $env, $debug)->buildKernel();
+    }
+
+    /**
+     * Toute valeur d'APP_ENV autre que dev ou test compte comme une production,
+     * le banc compris : une faute de frappe ne désarme aucune protection. Le
+     * debug y est refusé — les traces d'erreur détaillées exposeraient
+     * l'intérieur de la passerelle —, et la liste des hôtes ne peut y être vide.
+     */
+    private static function isProduction(string $env): bool
+    {
+        return !in_array($env, [Constant::ENV_DEV, Constant::ENV_TEST], true);
+    }
+
+    /** Le kernel : le conteneur sécurisé, le pipeline, la configuration et le journal. */
+    private function buildKernel(): KernelInterface
+    {
+        $security = new Security($this->config);
+        $container = new SecureContainer($this->buildContainer(), $security, $this->securityContext);
+
+        return new Kernel(
+            config: $this->config,
+            container: $container,
+            security: $security,
+            middlewareStack: $this->buildMiddleware($container),
+            logger: $this->logger,
         );
+    }
 
-        $container = new Container(strictComplianceScan: $env === Constant::ENV_DEV);
+    /** Le conteneur, et chaque service que les contrôleurs et le pipeline y trouvent. */
+    private function buildContainer(): Container
+    {
+        $container = new Container(strictComplianceScan: $this->env === Constant::ENV_DEV);
 
-        // --- PSR-17 -----------------------------------------------------------
-        $responseFactory = new ResponseFactory();
-        $streamFactory = new StreamFactory();
+        // --- PSR-17, configuration, journal ---------------------------------
         $requestFactory = new RequestFactory();
-        $container->set(ResponseFactoryInterface::class, $responseFactory);
-        $container->set(StreamFactoryInterface::class, $streamFactory);
+        $container->set(ResponseFactoryInterface::class, $this->responseFactory);
+        $container->set(StreamFactoryInterface::class, $this->streamFactory);
         $container->set(RequestFactoryInterface::class, $requestFactory);
-        $container->set(ConfigInterface::class, $config);
-
-        // Le journal sert dès le client amont : le disjoncteur y signale une panne
-        // de son stockage (il laisse alors passer). Enregistré, il parvient aussi
-        // aux routes reprises, qui y consignent une base indisponible.
-        $logger = new StreamLogger();
-        $container->set(LoggerInterface::class, $logger);
+        $container->set(ConfigInterface::class, $this->config);
+        $container->set(LoggerInterface::class, $this->logger);
 
         // --- Le client amont --------------------------------------------------
         // Délais bornés, reprises des seules méthodes idempotentes, disjoncteur
@@ -115,8 +184,14 @@ final class AppKernelFactory
         // chemin et la query. Le garde SSRF du client exempte cet amont, et lui
         // seul : `http://legacy:80` n'est pas routable publiquement, et c'est
         // précisément la raison d'être d'une passerelle.
-        $upstream = new UriFactory()->createUri($config->getString('gateway.upstream') ?? 'http://legacy:80');
-        $client = UpstreamClientFactory::create($config, $upstream, $responseFactory, $streamFactory, $logger);
+        $upstream = new UriFactory()->createUri($this->config->getString('gateway.upstream') ?? 'http://legacy:80');
+        $client = UpstreamClientFactory::create(
+            $this->config,
+            $upstream,
+            $this->responseFactory,
+            $this->streamFactory,
+            $this->logger,
+        );
 
         // La piste X-Forwarded-For ne garde la chaîne reçue que d'un proxy de
         // confiance (`gateway.trusted_proxies`, la liste qu'utilise le limiteur) :
@@ -127,24 +202,21 @@ final class AppKernelFactory
                 client: $client,
                 requestFactory: $requestFactory,
                 upstream: $upstream,
-                forwarded: new ForwardedHeaders(RateLimitFactory::trustedProxies($config)),
+                forwarded: new ForwardedHeaders(RateLimitFactory::trustedProxies($this->config)),
             ),
         );
 
         // --- Le Shield --------------------------------------------------------
-        $cache = new CacheFactory()->create(
-            $config->getString('waffle.cache.adapter') ?? 'array',
-            self::cacheOptions($config, $root),
-        );
-        $container->set(CacheInterface::class, $cache);
+        $container->set(CacheInterface::class, $this->cache);
         $container->set(
             ResponseCache::class,
             new ResponseCache(
-                cache: $cache,
-                streams: $streamFactory,
-                ttlSeconds: $config->getInt('gateway.shield.ttl') ?? ResponseCache::DEFAULT_TTL_SECONDS,
-                maxBodyBytes: $config->getInt('gateway.shield.max_body_bytes') ?? ResponseCache::DEFAULT_MAX_BODY_BYTES,
-                logger: $logger,
+                cache: $this->cache,
+                streams: $this->streamFactory,
+                ttlSeconds: $this->config->getInt('gateway.shield.ttl') ?? ResponseCache::DEFAULT_TTL_SECONDS,
+                maxBodyBytes: $this->config->getInt('gateway.shield.max_body_bytes')
+                ?? ResponseCache::DEFAULT_MAX_BODY_BYTES,
+                logger: $this->logger,
             ),
         );
 
@@ -152,58 +224,59 @@ final class AppKernelFactory
         // Construit systématiquement, ouvert jamais : le pool est paresseux, donc
         // une passerelle sans `DB_HOST` ne paie rien pour cette ligne et se
         // comporte exactement comme avant. Voir ConnectionPoolFactory.
-        $container->set(RelationalConnectionPoolInterface::class, ConnectionPoolFactory::create($config));
+        $container->set(RelationalConnectionPoolInterface::class, ConnectionPoolFactory::create($this->config));
 
-        // --- Sécurité ---------------------------------------------------------
-        $security = new Security($config);
-        $securityContext = new AnonymousSecurityContext();
-        $container->set(SecurityContextInterface::class, $securityContext);
-        $secureContainer = new SecureContainer($container, $security, $securityContext);
-
-        // --- Pipeline ---------------------------------------------------------
-        $stack = new MiddlewareStack();
-
-        // Prepend : il doit envelopper tout ce qui suit, y compris le routage.
-        $stack->prepend(middleware: new ErrorHandlerMiddleware(
-            renderer: new JsonErrorRenderer($responseFactory, $debug),
-            logger: $logger,
-        ));
-
-        // Le contrôle d'hôte, en tête : vide, l'allow-list ne le désactive qu'en
-        // développement. Voir TrustedHostFactory.
-        $stack->add(middleware: TrustedHostFactory::middleware($config, $production));
-
-        // Limitation de débit de TOUT le trafic (NET-01) : après le contrôle
-        // d'hôte, pour qu'un Host forgé ne consomme aucun jeton, et avant le
-        // routage — un client au-delà de son quota n'atteint ni le Shield, ni la
-        // base, ni le monolithe. Voir RateLimitFactory.
-        $rateLimit = RateLimitFactory::middleware($config, $securityContext, $responseFactory, $logger);
-        if ($rateLimit !== null) {
-            $stack->add(middleware: $rateLimit);
-        }
-
-        $controllersPath = $config->getString('waffle.paths.controllers') ?? throw new RuntimeException(
-            'Missing "waffle.paths.controllers" in config/app.yaml.',
-        );
-
-        $router = new Router($root . DIRECTORY_SEPARATOR . $controllersPath, $cache);
-        $router->boot(container: $secureContainer);
-
-        $stack->add(middleware: new CoreRoutingMiddleware($router, $responseFactory));
-        $stack->add(middleware: new SecurityMiddleware(secureContainer: $secureContainer, logger: $logger));
-        $stack->add(middleware: new SecureHeadersMiddleware());
+        // --- Sécurité, contrôleur attrape-tout --------------------------------
+        $container->set(SecurityContextInterface::class, $this->securityContext);
 
         // Le contrôleur attrape-tout est résolu par le conteneur : ses
         // collaborateurs (proxy + shield) sont déjà enregistrés ci-dessus.
         $container->set(GatewayController::class, new GatewayController());
 
-        return new Kernel(
-            config: $config,
-            container: $secureContainer,
-            security: $security,
-            middlewareStack: $stack,
-            logger: $logger,
+        return $container;
+    }
+
+    /** Le pipeline, dans l'ordre où une requête le traverse. */
+    private function buildMiddleware(SecureContainer $container): MiddlewareStack
+    {
+        $stack = new MiddlewareStack();
+
+        // Prepend : il doit envelopper tout ce qui suit, y compris le routage.
+        $stack->prepend(middleware: new ErrorHandlerMiddleware(
+            renderer: new JsonErrorRenderer($this->responseFactory, $this->debug),
+            logger: $this->logger,
+        ));
+
+        // Le contrôle d'hôte, en tête : vide, l'allow-list ne le désactive qu'en
+        // développement. Voir TrustedHostFactory.
+        $stack->add(middleware: TrustedHostFactory::middleware($this->config, self::isProduction($this->env)));
+
+        // Limitation de débit de TOUT le trafic (NET-01) : après le contrôle
+        // d'hôte, pour qu'un Host forgé ne consomme aucun jeton, et avant le
+        // routage — un client au-delà de son quota n'atteint ni le Shield, ni la
+        // base, ni le monolithe. Voir RateLimitFactory.
+        $rateLimit = RateLimitFactory::middleware(
+            $this->config,
+            $this->securityContext,
+            $this->responseFactory,
+            $this->logger,
         );
+        if ($rateLimit !== null) {
+            $stack->add(middleware: $rateLimit);
+        }
+
+        $controllersPath = $this->config->getString('waffle.paths.controllers') ?? throw new RuntimeException(
+            'Missing "waffle.paths.controllers" in config/app.yaml.',
+        );
+
+        $router = new Router($this->root . DIRECTORY_SEPARATOR . $controllersPath, $this->cache);
+        $router->boot(container: $container);
+
+        $stack->add(middleware: new CoreRoutingMiddleware($router, $this->responseFactory));
+        $stack->add(middleware: new SecurityMiddleware(secureContainer: $container, logger: $this->logger));
+        $stack->add(middleware: new SecureHeadersMiddleware());
+
+        return $stack;
     }
 
     /**

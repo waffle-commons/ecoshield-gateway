@@ -18,10 +18,9 @@ if (!$autoloader) {
     exit(1);
 }
 
-// La racine de l'application, définie comme le fait public/index.php : le kernel
-// du framework la lit dans APP_ROOT. La fabrique du kernel, elle, la reçoit en
-// paramètre, avec le registre d'environnement (voir BootSmokeTest).
-define('APP_ROOT', dirname(__DIR__));
+// Aucune constante globale : la fabrique du kernel reçoit la racine et le
+// registre d'environnement en paramètres, et transmet la racine au kernel par la
+// configuration (voir BootSmokeTest).
 
 // Valeurs d'environnement du test. L'amont n'est jamais joint ; Redis l'est, parce
 // que le limiteur de débit voit TOUT le trafic, sondes comprises : le test de

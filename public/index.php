@@ -11,10 +11,10 @@ use Waffle\Commons\Runtime\WaffleRuntime;
 
 require_once __DIR__ . '/../vendor/autoload.php';
 
-// La racine de l'application. La fabrique du kernel la reçoit en paramètre ; le
-// kernel du framework la lit encore dans APP_ROOT, à défaut de `waffle.paths.root`.
+// La racine de l'application. La fabrique du kernel la reçoit en paramètre et la
+// transmet au kernel par la configuration (`waffle.paths.root`) : aucune
+// constante globale.
 $root = dirname(path: __DIR__);
-define('APP_ROOT', $root);
 
 // DotEnv ne mute pas l'environnement global : son retour DOIT être capté, sinon
 // $env et $debug retombent silencieusement sur leurs défauts quel que soit le
