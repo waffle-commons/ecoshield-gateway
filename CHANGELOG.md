@@ -42,6 +42,7 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 - S-A03-03 (MEDIUM, ecoshield-gateway).
 - S-A02-06 (MEDIUM, ecoshield-gateway).
 - S-A06-04 (LOW, ecoshield-gateway).
+- S-A03-02 (LOW, ecoshield-gateway).
 - **`X-Forwarded-For` ne garde la chaîne reçue que d'un proxy de confiance** (`TRUSTED_PROXIES`) :
   d'un autre pair, le monolithe ne reçoit que ce pair. Derrière un répartiteur de charge, renseigner
   `TRUSTED_PROXIES` pour que sa chaîne arrive au monolithe.
@@ -54,6 +55,11 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 - **Le client amont garde le garde SSRF du framework**, actif par défaut depuis `0.1.0-beta8` : seul
   l'amont configuré (`gateway.upstream`) en est exempté, par son nom ou, pour une adresse littérale, par
   la plage qui ne contient qu'elle. Toute autre adresse non publique est refusée avant la connexion.
+- **Le monolithe Symfony du banc est consigné comme legacy volontairement figé**
+  (`bench/legacy-symfony/README.md`) : son verrou garde des avis de sécurité connus, acceptés pour le
+  banc et le laboratoire seuls. Les surcharges de mesure ne le publient plus que sur la boucle locale
+  (`LEGACY_BIND`, par défaut `127.0.0.1`), et un test vérifie que seule la passerelle est publiée
+  au-delà.
 
 ### Modifié
 
