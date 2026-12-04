@@ -12,6 +12,7 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Redis;
 use RedisException;
+use Waffle\Commons\Data\Exception\DatabaseException;
 
 /**
  * Le pool Redis de l'état partagé (NET-01/03) : construit sans connexion, il prête
@@ -69,9 +70,15 @@ final class RedisPoolFactoryTest extends TestCase
         $port = is_array($parts) ? $parts['port'] ?? 6379 : 6379;
         $pool = RedisPoolFactory::create(sprintf('redis://:pas-le-bon@%s:%d', $host, $port));
 
-        $this->expectException(RedisException::class);
-        $this->expectExceptionMessageMatches('/AUTH/');
-
-        $pool->acquire();
+        try {
+            $pool->acquire();
+            self::fail('AUTH aurait dû refuser le mot de passe.');
+        } catch (DatabaseException $error) {
+            // Depuis 0.1.0-beta8, le pool enveloppe l'échec d'ouverture dans
+            // l'exception de la couche de données : la réponse d'AUTH est sa cause.
+            $cause = $error->getPrevious();
+            self::assertInstanceOf(RedisException::class, $cause);
+            self::assertMatchesRegularExpression('/AUTH/', $cause->getMessage());
+        }
     }
 }
