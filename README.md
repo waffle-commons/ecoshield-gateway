@@ -289,6 +289,11 @@ limiteur), `TRUSTED_PROXIES` (les proxys devant la passerelle : **à renseigner 
 répartiteur de charge**, sinon tous les clients partagent un seau), `WORKER_COUNT`, `MAX_REQUESTS`,
 et pour la route reprise `DB_*` et `DB_PING_FRESHNESS_MS`.
 
+Le monolithe reçoit dans `X-Forwarded-For` l'adresse du pair que la passerelle a vu, précédée de la
+chaîne reçue **seulement** quand ce pair est l'un des `TRUSTED_PROXIES` ; d'un autre pair, la chaîne
+envoyée par le client est écartée. Pour connaître le client, le monolithe lit donc cette chaîne de
+droite à gauche et retient la première adresse qui n'est pas l'un de ces proxys.
+
 Les réglages de comportement vivent dans [`config/app.yaml`](./config/app.yaml), commentés :
 quota du limiteur (`waffle.security.rate_limit.*`), délais, reprises et disjoncteur
 (`waffle.http_client.*` — les clés du framework), durée de vie et taille maximale du Shield

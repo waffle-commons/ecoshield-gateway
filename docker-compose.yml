@@ -66,7 +66,8 @@ services:
       # Proxys de confiance DEVANT la passerelle (répartiteur de charge, CDN) :
       # adresses ou CIDR séparés par des virgules. Vide ici, parce que la
       # passerelle publie elle-même son port ; derrière un répartiteur, le
-      # renseigner, sinon tous les clients partagent le seau du limiteur.
+      # renseigner, sinon tous les clients partagent le seau du limiteur et le
+      # monolithe ne reçoit plus la chaîne X-Forwarded-For du répartiteur.
       TRUSTED_PROXIES: '${TRUSTED_PROXIES:-}'
       # Routes de démonstration (`/api/products/{id}`, `/api/users/{id}`) :
       # fermées par défaut, elles relaient au monolithe comme toute autre route.

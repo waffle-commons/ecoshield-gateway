@@ -6,6 +6,7 @@ namespace App\Factory;
 
 use App\Controller\GatewayController;
 use App\Kernel;
+use App\Proxy\ForwardedHeaders;
 use App\Proxy\ProxyController;
 use App\Security\AnonymousSecurityContext;
 use App\Shield\ResponseCache;
@@ -105,9 +106,17 @@ final class AppKernelFactory
         $upstream = new UriFactory()->createUri($config->getString('gateway.upstream') ?? 'http://legacy:80');
         $client = UpstreamClientFactory::create($config, $upstream, $responseFactory, $streamFactory, $logger);
 
+        // La piste X-Forwarded-For ne garde la chaîne reçue que d'un proxy de
+        // confiance (`gateway.trusted_proxies`, la liste qu'utilise le limiteur) :
+        // de tout autre pair, l'amont ne reçoit que ce pair. Voir ForwardedHeaders.
         $container->set(
             ProxyController::class,
-            new ProxyController(client: $client, requestFactory: $requestFactory, upstream: $upstream),
+            new ProxyController(
+                client: $client,
+                requestFactory: $requestFactory,
+                upstream: $upstream,
+                forwarded: new ForwardedHeaders(RateLimitFactory::trustedProxies($config)),
+            ),
         );
 
         // --- Le Shield --------------------------------------------------------

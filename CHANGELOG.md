@@ -41,6 +41,10 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 - S-A02-10 (MEDIUM, ecoshield-gateway).
 - S-A03-03 (MEDIUM, ecoshield-gateway).
 - S-A02-06 (MEDIUM, ecoshield-gateway).
+- S-A06-04 (LOW, ecoshield-gateway).
+- **`X-Forwarded-For` ne garde la chaîne reçue que d'un proxy de confiance** (`TRUSTED_PROXIES`) :
+  d'un autre pair, le monolithe ne reçoit que ce pair. Derrière un répartiteur de charge, renseigner
+  `TRUSTED_PROXIES` pour que sa chaîne arrive au monolithe.
 - **La passerelle de production tourne sur une racine en lecture seule** : seuls `/tmp`, `/config`,
   `/data` et `var/` restent inscriptibles (tmpfs), sans escalade de privilèges ni autre capacité que
   celle de lier le port 80. La surcouche de développement lève ce durcissement ; les surcouches de
