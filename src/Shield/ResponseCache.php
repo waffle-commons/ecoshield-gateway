@@ -86,11 +86,20 @@ final readonly class ResponseCache
      */
     private const string CREDENTIAL_HEADER = '/auth|cookie|token|api-?key|session|secret|signature|credential|password|jwt|bearer/';
 
+    /** Durée de vie d'une entrée, en secondes, quand `gateway.shield.ttl` ne la fixe pas. */
+    public const int DEFAULT_TTL_SECONDS = 30;
+
+    /**
+     * Taille de corps au-delà de laquelle le Shield laisse filer sans mettre en
+     * cache, quand `gateway.shield.max_body_bytes` ne la fixe pas.
+     */
+    public const int DEFAULT_MAX_BODY_BYTES = 262_144;
+
     public function __construct(
         private CacheInterface $cache,
         private StreamFactoryInterface $streams,
-        private int $ttlSeconds = 30,
-        private int $maxBodyBytes = 262_144,
+        private int $ttlSeconds = self::DEFAULT_TTL_SECONDS,
+        private int $maxBodyBytes = self::DEFAULT_MAX_BODY_BYTES,
         private LoggerInterface $logger = new NullLogger(),
     ) {}
 

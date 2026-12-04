@@ -50,12 +50,6 @@ use Waffle\Commons\Security\Security;
  */
 final class AppKernelFactory
 {
-    /** Taille de corps au-delà de laquelle le Shield laisse filer sans mettre en cache. */
-    private const int DEFAULT_MAX_CACHED_BODY = 262_144;
-
-    /** Durée de vie par défaut d'une entrée de cache, en secondes. */
-    private const int DEFAULT_CACHE_TTL = 30;
-
     /**
      * @throws RuntimeException Quand le mode debug est demandé hors de dev et de test.
      */
@@ -130,8 +124,8 @@ final class AppKernelFactory
             new ResponseCache(
                 cache: $cache,
                 streams: $streamFactory,
-                ttlSeconds: $config->getInt('gateway.shield.ttl') ?? self::DEFAULT_CACHE_TTL,
-                maxBodyBytes: $config->getInt('gateway.shield.max_body_bytes') ?? self::DEFAULT_MAX_CACHED_BODY,
+                ttlSeconds: $config->getInt('gateway.shield.ttl') ?? ResponseCache::DEFAULT_TTL_SECONDS,
+                maxBodyBytes: $config->getInt('gateway.shield.max_body_bytes') ?? ResponseCache::DEFAULT_MAX_BODY_BYTES,
                 logger: $logger,
             ),
         );
@@ -201,9 +195,9 @@ final class AppKernelFactory
     {
         return [
             'directory' => $root . '/var/cache/shield',
-            'dsn' => $config->getString('waffle.cache.dsn') ?? 'redis://redis:6379',
+            'dsn' => $config->getString('waffle.cache.dsn') ?? RedisPoolFactory::DEFAULT_DSN,
             'prefix' => 'ecoshield:',
-            'default_ttl' => $config->getInt('gateway.shield.ttl') ?? self::DEFAULT_CACHE_TTL,
+            'default_ttl' => $config->getInt('gateway.shield.ttl') ?? ResponseCache::DEFAULT_TTL_SECONDS,
         ];
     }
 }

@@ -26,6 +26,12 @@ final class RedisPoolFactory
     public const float READ_TIMEOUT = 1.0;
 
     /**
+     * Le Redis de la pile compose (service `redis`) : défaut de chaque DSN de
+     * l'état partagé (limiteur, disjoncteur) et du cache, en un seul endroit.
+     */
+    public const string DEFAULT_DSN = 'redis://redis:6379';
+
+    /**
      * Schémas acceptés, et s'ils exigent TLS. `rediss` et `tls` ne retombent jamais
      * en clair : un serveur qui ne parle pas TLS fait échouer la connexion.
      */

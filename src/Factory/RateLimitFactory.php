@@ -47,7 +47,7 @@ final class RateLimitFactory
 
         $limiter = new RateLimiter(
             new RedisLimiterStateStorage(
-                RedisPoolFactory::create($config->getString(self::KEY . 'redis_dsn') ?? 'redis://redis:6379'),
+                RedisPoolFactory::create($config->getString(self::KEY . 'redis_dsn') ?? RedisPoolFactory::DEFAULT_DSN),
                 self::BUCKET_PREFIX,
             ),
             new TokenBucket(

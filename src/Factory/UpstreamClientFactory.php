@@ -153,7 +153,7 @@ final class UpstreamClientFactory
     public static function circuitStorage(ConfigInterface $config): RedisCircuitStateStorage
     {
         return new RedisCircuitStateStorage(
-            RedisPoolFactory::create($config->getString(self::BREAKER . 'redis_dsn') ?? 'redis://redis:6379'),
+            RedisPoolFactory::create($config->getString(self::BREAKER . 'redis_dsn') ?? RedisPoolFactory::DEFAULT_DSN),
             self::CIRCUIT_PREFIX,
         );
     }

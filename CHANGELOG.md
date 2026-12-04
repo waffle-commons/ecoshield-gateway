@@ -59,6 +59,7 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 
 - M-gateway-01 (LOW, ecoshield-gateway).
 - M-gateway-10 (INFO, ecoshield-gateway).
+- M-gateway-04 (LOW, ecoshield-gateway).
 - **Le proxy confie la cible et la piste de transfert à deux collaborateurs** (`UpstreamTarget`,
   `ForwardedHeaders`) ; ses invariants restent vérifiés de bout en bout, chaque cas passant par
   `ProxyController::proxy()`.
