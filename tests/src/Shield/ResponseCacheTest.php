@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace AppTests\Shield;
 
+use App\Shield\CachedEntry;
+use App\Shield\CacheKey;
+use App\Shield\CachePolicy;
+use App\Shield\CacheVerdict;
 use App\Shield\ResponseCache;
 use AppTests\Helper\WarningRecorder;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -23,6 +27,10 @@ use Waffle\Commons\Http\Factory\StreamFactory;
  * réponses privées d'un client vers un autre.
  */
 #[CoversClass(ResponseCache::class)]
+#[CoversClass(CachePolicy::class)]
+#[CoversClass(CacheKey::class)]
+#[CoversClass(CachedEntry::class)]
+#[CoversClass(CacheVerdict::class)]
 final class ResponseCacheTest extends TestCase
 {
     private function shield(int $maxBodyBytes = 262_144): ResponseCache
@@ -122,7 +130,12 @@ final class ResponseCacheTest extends TestCase
             // Ni stockée…
             self::assertSame('BYPASS', $shield->store($request, $this->response())->getHeaderLine('X-EcoShield-Cache'));
             // …ni servie depuis une entrée déposée par une requête anonyme.
-            $shield->store($this->request(), $this->response(body: '{"anonyme":true}'));
+            self::assertSame(
+                'MISS',
+                $shield
+                    ->store($this->request(), $this->response(body: '{"anonyme":true}'))
+                    ->getHeaderLine('X-EcoShield-Cache'),
+            );
             self::assertNull($shield->lookup($request, new ResponseFactory()->createResponse()));
         }
     }
@@ -148,7 +161,12 @@ final class ResponseCacheTest extends TestCase
     public function a_request_carrying_a_credential_like_header_is_never_shared(string $header): void
     {
         $shield = $this->shield();
-        $shield->store($this->request(), $this->response(body: '{"anonyme":true}'));
+        self::assertSame(
+            'MISS',
+            $shield
+                ->store($this->request(), $this->response(body: '{"anonyme":true}'))
+                ->getHeaderLine('X-EcoShield-Cache'),
+        );
 
         $request = $this->request()->withHeader($header, 'secret');
 
@@ -200,7 +218,12 @@ final class ResponseCacheTest extends TestCase
     public function two_hosts_or_two_schemes_never_share_an_entry(): void
     {
         $shield = $this->shield();
-        $shield->store($this->request(uri: 'http://gw.local/catalogue'), $this->response(body: '{"lien":"gw.local"}'));
+        self::assertSame(
+            'MISS',
+            $shield
+                ->store($this->request(uri: 'http://gw.local/catalogue'), $this->response(body: '{"lien":"gw.local"}'))
+                ->getHeaderLine('X-EcoShield-Cache'),
+        );
 
         $template = new ResponseFactory()->createResponse();
         self::assertNull($shield->lookup($this->request(uri: 'http://autre.local/catalogue'), $template));
@@ -220,7 +243,12 @@ final class ResponseCacheTest extends TestCase
         $shield = $this->shield();
         // Joints par un simple séparateur, (`a|b`, `c`) et (`a`, `b|c`) donneraient la même clé.
         $victim = $this->request()->withHeader('Accept', 'a|b')->withHeader('Accept-Encoding', 'c');
-        $shield->store($victim, $this->response(body: '{"variante":1}')->withHeader('Vary', 'Accept, Accept-Encoding'));
+        self::assertSame(
+            'MISS',
+            $shield
+                ->store($victim, $this->response(body: '{"variante":1}')->withHeader('Vary', 'Accept, Accept-Encoding'))
+                ->getHeaderLine('X-EcoShield-Cache'),
+        );
         self::assertNotNull($shield->lookup($victim, new ResponseFactory()->createResponse()));
 
         $forged = $this->request()->withHeader('Accept', 'a')->withHeader('Accept-Encoding', 'b|c');
@@ -234,7 +262,10 @@ final class ResponseCacheTest extends TestCase
 
         foreach ([201, 204, 301, 404, 500] as $status) {
             $request = $this->request(uri: 'http://gw.local/s' . $status);
-            $shield->store($request, $this->response($status));
+            self::assertSame(
+                'BYPASS',
+                $shield->store($request, $this->response($status))->getHeaderLine('X-EcoShield-Cache'),
+            );
             self::assertNull($shield->lookup($request, new ResponseFactory()->createResponse()));
         }
     }
@@ -277,8 +308,18 @@ final class ResponseCacheTest extends TestCase
     {
         $shield = $this->shield();
 
-        $shield->store($this->request(uri: 'http://gw.local/a'), $this->response(body: '"a"'));
-        $shield->store($this->request(uri: 'http://gw.local/b'), $this->response(body: '"b"'));
+        self::assertSame(
+            'MISS',
+            $shield
+                ->store($this->request(uri: 'http://gw.local/a'), $this->response(body: '"a"'))
+                ->getHeaderLine('X-EcoShield-Cache'),
+        );
+        self::assertSame(
+            'MISS',
+            $shield
+                ->store($this->request(uri: 'http://gw.local/b'), $this->response(body: '"b"'))
+                ->getHeaderLine('X-EcoShield-Cache'),
+        );
 
         $a = $shield->lookup($this->request(uri: 'http://gw.local/a'), new ResponseFactory()->createResponse());
         $b = $shield->lookup($this->request(uri: 'http://gw.local/b'), new ResponseFactory()->createResponse());
@@ -293,7 +334,12 @@ final class ResponseCacheTest extends TestCase
     public function the_query_string_is_part_of_the_identity(): void
     {
         $shield = $this->shield();
-        $shield->store($this->request(uri: 'http://gw.local/list?page=1'), $this->response(body: '"p1"'));
+        self::assertSame(
+            'MISS',
+            $shield
+                ->store($this->request(uri: 'http://gw.local/list?page=1'), $this->response(body: '"p1"'))
+                ->getHeaderLine('X-EcoShield-Cache'),
+        );
 
         self::assertNull($shield->lookup(
             $this->request(uri: 'http://gw.local/list?page=2'),

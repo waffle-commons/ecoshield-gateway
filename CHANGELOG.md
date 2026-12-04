@@ -60,6 +60,13 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 - M-gateway-01 (LOW, ecoshield-gateway).
 - M-gateway-10 (INFO, ecoshield-gateway).
 - M-gateway-04 (LOW, ecoshield-gateway).
+- M-gateway-02 (LOW, ecoshield-gateway).
+- M-gateway-08 (INFO, ecoshield-gateway).
+- M-gateway-09 (INFO, ecoshield-gateway).
+- **Le Shield se répartit autour de `ResponseCache`** : `CachePolicy` (ce qui se mutualise), `CacheKey`
+  (ce que la clé distingue), `CachedEntry` (la forme d'une entrée, seule vérification d'une valeur
+  relue) et `CacheVerdict` (l'en-tête `X-EcoShield-Cache`). `store()` porte `#[\NoDiscard]` : son
+  résultat est la réponse à émettre.
 - **Le proxy confie la cible et la piste de transfert à deux collaborateurs** (`UpstreamTarget`,
   `ForwardedHeaders`) ; ses invariants restent vérifiés de bout en bout, chaque cas passant par
   `ProxyController::proxy()`.

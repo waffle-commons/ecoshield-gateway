@@ -16,29 +16,9 @@ use Waffle\Commons\Contracts\Cache\Exception\CacheBackendUnavailableExceptionInt
 /**
  * Le « Shield » : cache des réponses du monolithe legacy (pilier 3).
  *
- * Décharger la base de données sous-jacente est le but ; le faire *correctement*
- * suppose de refuser de mettre en cache bien plus de choses qu'on n'en accepte.
- *
- * ## Ce qui n'est jamais mis en cache, et pourquoi
- *
- *  - **Autre chose qu'un GET/HEAD.** Une écriture n'a pas de représentation
- *    réutilisable, et servir une réponse de POST à un autre client serait une
- *    fuite de données, pas une optimisation.
- *  - **Toute requête porteuse d'un `Authorization`, d'un `Cookie` ou de tout
- *    en-tête dont le nom désigne un secret** (`X-Api-Key`, `X-Auth-Token`…).
- *    Ces réponses sont par défaut *privées* : les mutualiser entre clients est
- *    le grand classique du cache de passerelle, et c'est une fuite de session.
- *  - **Toute réponse autre que 200**, ou portant `Set-Cookie`, `Cache-Control:
- *    no-store` ou `private` — l'amont a explicitement dit non.
- *  - **Toute réponse qui annonce `Vary` sur un en-tête absent de la clé**, ou
- *    `Vary: *` : sa représentation dépend de ce que la clé ne voit pas.
- *
- * ## Ce que la clé distingue
- *
- * La méthode, le schéma, l'hôte et le port demandés (le proxy les transmet à
- * l'amont, qui peut en tirer ses liens), le chemin, la query, et les en-têtes de
- * négociation sur lesquels une représentation varie couramment : `Accept`,
- * `Accept-Encoding`, `Accept-Language` et `Origin`.
+ * Ce qu'il accepte de mutualiser est dans {@see CachePolicy}, ce que sa clé
+ * distingue dans {@see CacheKey}, et la forme d'une entrée dans
+ * {@see CachedEntry} ; cette classe les relie au stockage PSR-16.
  *
  * ## La tension avec la mémoire constante
  *
@@ -61,30 +41,8 @@ use Waffle\Commons\Contracts\Cache\Exception\CacheBackendUnavailableExceptionInt
  */
 final readonly class ResponseCache
 {
-    /** Préfixe de clé — versionné pour qu'un changement de format n'empoisonne pas un cache existant. */
-    private const string KEY_PREFIX = 'es2.';
-
-    /**
-     * Longueur du condensat conservée dans la clé.
-     *
-     * PSR-16 plafonne les clés à 64 caractères et le framework applique la
-     * limite : un sha256 complet (64) plus un préfixe la dépasse. 40 caractères
-     * hexadécimaux laissent 160 bits — une collision servirait la mauvaise page
-     * à un client, donc la marge est prise du côté sûr plutôt qu'au plus court.
-     */
-    private const int KEY_HASH_LENGTH = 40;
-
-    /**
-     * En-têtes de requête repris dans la clé, en minuscules. Une réponse ne peut
-     * annoncer `Vary` que sur eux (ou sur `Host`, déjà dans la clé).
-     */
-    private const array KEYED_REQUEST_HEADERS = ['accept', 'accept-encoding', 'accept-language', 'origin'];
-
-    /**
-     * Nom d'en-tête de requête qui désigne un secret : la réponse peut dépendre de
-     * qui le porte. Le filtre est large exprès — un faux positif ne coûte qu'un miss.
-     */
-    private const string CREDENTIAL_HEADER = '/auth|cookie|token|api-?key|session|secret|signature|credential|password|jwt|bearer/';
+    /** L'en-tête de réponse qui porte le verdict du Shield ({@see CacheVerdict}). */
+    public const string HEADER = 'X-EcoShield-Cache';
 
     /** Durée de vie d'une entrée, en secondes, quand `gateway.shield.ttl` ne la fixe pas. */
     public const int DEFAULT_TTL_SECONDS = 30;
@@ -108,17 +66,12 @@ final readonly class ResponseCache
      */
     public function lookup(ServerRequestInterface $request, ResponseInterface $template): ?ResponseInterface
     {
-        if (!$this->isCacheable($request)) {
+        if (!CachePolicy::isCacheable($request)) {
             return null;
         }
 
-        // Frontière de désérialisation : ce que rend le cache est du `mixed`
-        // tant qu'il n'a pas été prouvé. Chaque champ est donc vérifié SUR PLACE,
-        // sans variable intermédiaire — une entrée mal formée (format changé,
-        // backend partagé avec un autre service) doit se solder par un miss, pas
-        // par une réponse à moitié reconstruite.
         try {
-            $entry = $this->cache->get($this->key($request));
+            $stored = $this->cache->get(CacheKey::of($request));
         } catch (CacheBackendUnavailableExceptionInterface $unavailable) {
             $this->logger->warning('Shield cache backend unavailable; the request bypasses the cache.', [
                 'exception' => $unavailable,
@@ -127,49 +80,31 @@ final readonly class ResponseCache
             return null;
         }
 
-        if (
-            !is_array($entry)
-            || !is_int($entry['status'] ?? null)
-            || !is_array($entry['headers'] ?? null)
-            || !is_string($entry['body'] ?? null)
-        ) {
+        // Une entrée mal formée est un miss : voir CachedEntry::fromArray().
+        $entry = is_array($stored) ? CachedEntry::fromArray($stored) : null;
+        if ($entry === null) {
             return null;
         }
 
-        $response = $template->withStatus($entry['status'])->withBody($this->streams->createStream($entry['body']));
-
-        foreach ($entry['headers'] as $name => $values) {
-            if (!is_array($values)) {
-                continue;
-            }
-
-            // Les valeurs sont filtrées, pas castées : une entrée corrompue doit
-            // perdre l'en-tête douteux, jamais fabriquer une chaîne à partir de
-            // n'importe quoi et la renvoyer au client comme si l'amont l'avait émise.
-            $strings = array_values(array_filter($values, is_string(...)));
-            if ($strings === []) {
-                continue;
-            }
-
-            $response = $response->withHeader((string) $name, $strings);
-        }
-
-        // Rendre le hit observable : sans cet en-tête, le bénéfice du Shield
-        // n'est mesurable qu'indirectement, au chronomètre.
-        return $response->withHeader('X-EcoShield-Cache', 'HIT');
+        return self::mark($entry->toResponse($template, $this->streams), CacheVerdict::Hit);
     }
 
     /**
-     * Mémorise la réponse amont quand elle est mutualisable, et la rend
-     * inchangée dans tous les cas.
+     * Mémorise la réponse amont quand elle est mutualisable, et rend la réponse
+     * à émettre dans tous les cas.
+     *
+     * Le corps d'une réponse mise en cache vient d'être lu : la réponse rendue en
+     * porte un flux neuf, et émettre celle reçue enverrait un corps vide. D'où
+     * `#[\NoDiscard]`.
      */
     #[WorkerSafe(
         reason: 'the write goes through the injected PSR-16 cache to its backend, never into this object: Redis in the shipped configuration, or the file store; the array adapter implements ResettableInterface and Container::reset() clears it after every request. This class is final readonly and holds no state of its own',
     )]
+    #[\NoDiscard('the stored body was consumed: emit the returned response, not the one passed in')]
     public function store(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
     {
-        if (!$this->isCacheable($request) || !$this->isStorable($response)) {
-            return $response->withHeader('X-EcoShield-Cache', 'BYPASS');
+        if (!CachePolicy::isCacheable($request) || !CachePolicy::isStorable($response)) {
+            return self::mark($response, CacheVerdict::Bypass);
         }
 
         $stream = $response->getBody();
@@ -178,7 +113,7 @@ final readonly class ResponseCache
         // Taille inconnue (réponse en flux) ou trop grande : on laisse passer
         // sans jamais matérialiser le corps — la garantie mémoire prime.
         if ($declared === null || $declared > $this->maxBodyBytes) {
-            return $response->withHeader('X-EcoShield-Cache', 'STREAM');
+            return self::mark($response, CacheVerdict::Stream);
         }
 
         if ($stream->isSeekable()) {
@@ -191,107 +126,21 @@ final readonly class ResponseCache
         $replayable = $response->withBody($this->streams->createStream($body));
 
         try {
-            $this->cache->set(
-                $this->key($request),
-                [
-                    'status' => $response->getStatusCode(),
-                    'headers' => $response->getHeaders(),
-                    'body' => $body,
-                ],
-                $this->ttlSeconds,
-            );
+            $this->cache->set(CacheKey::of($request), CachedEntry::of($response, $body)->toArray(), $this->ttlSeconds);
         } catch (CacheBackendUnavailableExceptionInterface $unavailable) {
             $this->logger->warning('Shield cache backend unavailable; the response is not stored.', [
                 'exception' => $unavailable,
             ]);
 
-            return $replayable->withHeader('X-EcoShield-Cache', 'BYPASS');
+            return self::mark($replayable, CacheVerdict::Bypass);
         }
 
-        return $replayable->withHeader('X-EcoShield-Cache', 'MISS');
+        return self::mark($replayable, CacheVerdict::Miss);
     }
 
-    private function isCacheable(ServerRequestInterface $request): bool
+    /** Rend le verdict du Shield observable, dans l'en-tête {@see self::HEADER}. */
+    private static function mark(ResponseInterface $response, CacheVerdict $verdict): ResponseInterface
     {
-        if (!in_array(mb_strtoupper($request->getMethod()), ['GET', 'HEAD'], true)) {
-            return false;
-        }
-
-        foreach (array_keys($request->getHeaders()) as $name) {
-            if (preg_match(self::CREDENTIAL_HEADER, mb_strtolower((string) $name)) === 1) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private function isStorable(ResponseInterface $response): bool
-    {
-        if ($response->getStatusCode() !== 200 || $response->hasHeader('Set-Cookie')) {
-            return false;
-        }
-
-        foreach ($response->getHeader('Cache-Control') as $directive) {
-            $value = mb_strtolower($directive);
-            if (str_contains($value, 'no-store') || str_contains($value, 'private')) {
-                return false;
-            }
-        }
-
-        return !$this->variesOutsideTheKey($response);
-    }
-
-    /**
-     * `Vary: *`, ou un `Vary` sur un en-tête que la clé ne distingue pas : la
-     * même clé couvrirait des représentations différentes.
-     */
-    private function variesOutsideTheKey(ResponseInterface $response): bool
-    {
-        foreach ($response->getHeader('Vary') as $line) {
-            foreach (explode(',', $line) as $field) {
-                $name = mb_strtolower(mb_trim($field));
-                if ($name !== '' && $name !== 'host' && !in_array($name, self::KEYED_REQUEST_HEADERS, true)) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * La clé couvre la méthode, la cible complète vue du client et les en-têtes
-     * de négociation : deux requêtes ne partagent une entrée que si elles
-     * demandent littéralement la même représentation.
-     *
-     * Chaque composant est préfixé de sa longueur en octets : une valeur
-     * d'en-tête qui contient un séparateur ne reproduit pas la clé d'une autre
-     * combinaison.
-     */
-    private function key(ServerRequestInterface $request): string
-    {
-        $uri = $request->getUri();
-
-        $parts = [
-            mb_strtoupper($request->getMethod()),
-            $uri->getScheme(),
-            $uri->getHost(),
-            (string) $uri->getPort(),
-            $uri->getPath(),
-            $uri->getQuery(),
-        ];
-        foreach (self::KEYED_REQUEST_HEADERS as $header) {
-            $parts[] = $request->getHeaderLine($header);
-        }
-
-        $material = '';
-        foreach ($parts as $part) {
-            $material .= mb_strlen($part, '8bit') . ':' . $part . ';';
-        }
-
-        $digest = hash('sha256', $material);
-
-        return self::KEY_PREFIX . mb_substr($digest, 0, self::KEY_HASH_LENGTH);
+        return $response->withHeader(self::HEADER, $verdict->value);
     }
 }
