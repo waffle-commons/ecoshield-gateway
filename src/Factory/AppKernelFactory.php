@@ -16,7 +16,6 @@ use Psr\Http\Message\StreamFactoryInterface;
 use RuntimeException;
 use Waffle\Commons\Cache\Factory\CacheFactory;
 use Waffle\Commons\Config\Config;
-use Waffle\Commons\Config\DotEnv;
 use Waffle\Commons\Container\Container;
 use Waffle\Commons\Contracts\Auth\SecurityContextInterface;
 use Waffle\Commons\Contracts\Cache\CacheInterface;
@@ -50,11 +49,27 @@ use Waffle\Commons\Security\Security;
  */
 final class AppKernelFactory
 {
+    /** Le dossier de configuration, sous la racine de l'application. */
+    private const string CONFIG_DIR = 'config';
+
     /**
+     * La fabrique reçoit ce que le contrôleur frontal a déjà établi, et ne relit
+     * rien d'ambiant : ni constante globale, ni `.env`, ni environnement du
+     * processus. Un test lui passe donc exactement l'environnement qu'il décrit.
+     *
+     * @param string $root La racine de l'application.
+     * @param array<string, string> $envRegistry Le registre d'environnement du
+     *        contrôleur frontal : le `.env`, puis l'environnement du processus,
+     *        qui l'emporte.
+     *
      * @throws RuntimeException Quand le mode debug est demandé hors de dev et de test.
      */
-    public static function create(string $env = Constant::ENV_PROD, bool $debug = false): KernelInterface
-    {
+    public static function create(
+        string $root,
+        array $envRegistry,
+        string $env = Constant::ENV_PROD,
+        bool $debug = false,
+    ): KernelInterface {
         // Toute valeur d'APP_ENV autre que dev ou test compte comme une production,
         // le banc compris : une faute de frappe ne désarme aucune protection. Le
         // debug y est refusé — les traces d'erreur détaillées exposeraient
@@ -67,11 +82,11 @@ final class AppKernelFactory
             );
         }
 
-        /** @var string $root */
-        $root = APP_ROOT;
-
-        $envRegistry = array_merge(new DotEnv($root)->load(), getenv());
-        $config = new Config(configDir: $root . DIRECTORY_SEPARATOR . APP_CONFIG, environment: $env, env: $envRegistry);
+        $config = new Config(
+            configDir: $root . DIRECTORY_SEPARATOR . self::CONFIG_DIR,
+            environment: $env,
+            env: $envRegistry,
+        );
 
         $container = new Container(strictComplianceScan: $env === Constant::ENV_DEV);
 

@@ -18,11 +18,10 @@ if (!$autoloader) {
     exit(1);
 }
 
-// Constantes d'application : la fabrique du kernel les lit comme le fait
-// public/index.php, ce qui permet au test de fumée d'assembler la passerelle
-// réelle plutôt qu'une réplique approximative de son câblage.
-define('APP_ROOT', realpath(dirname(__DIR__)));
-const APP_CONFIG = 'config';
+// La racine de l'application, définie comme le fait public/index.php : le kernel
+// du framework la lit dans APP_ROOT. La fabrique du kernel, elle, la reçoit en
+// paramètre, avec le registre d'environnement (voir BootSmokeTest).
+define('APP_ROOT', dirname(__DIR__));
 
 // Valeurs d'environnement du test. L'amont n'est jamais joint ; Redis l'est, parce
 // que le limiteur de débit voit TOUT le trafic, sondes comprises : le test de

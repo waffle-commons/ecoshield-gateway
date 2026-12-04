@@ -63,6 +63,10 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 - M-gateway-02 (LOW, ecoshield-gateway).
 - M-gateway-08 (INFO, ecoshield-gateway).
 - M-gateway-09 (INFO, ecoshield-gateway).
+- M-gateway-07 (LOW, ecoshield-gateway).
+- **`AppKernelFactory::create()` reçoit la racine et le registre d'environnement** que `public/index.php`
+  a déjà construits, et ne relit plus ni `APP_ROOT`, ni `APP_CONFIG`, ni le `.env`, ni l'environnement
+  du processus. Le test de fumée lui passe un registre explicite.
 - **Le Shield se répartit autour de `ResponseCache`** : `CachePolicy` (ce qui se mutualise), `CacheKey`
   (ce que la clé distingue), `CachedEntry` (la forme d'une entrée, seule vérification d'une valeur
   relue) et `CacheVerdict` (l'en-tête `X-EcoShield-Cache`). `store()` porte `#[\NoDiscard]` : son

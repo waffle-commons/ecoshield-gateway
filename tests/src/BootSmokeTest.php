@@ -11,6 +11,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
+use Waffle\Commons\Config\DotEnv;
+use Waffle\Commons\Contracts\Core\KernelInterface;
 use Waffle\Commons\Http\Factory\ServerRequestFactory;
 
 /**
@@ -36,7 +38,34 @@ final class BootSmokeTest extends TestCase
     #[Test]
     public function the_gateway_assembles(): void
     {
-        self::assertInstanceOf(Kernel::class, AppKernelFactory::create(env: 'dev', debug: true));
+        self::assertInstanceOf(Kernel::class, self::kernel());
+    }
+
+    /**
+     * La fabrique lit le registre qu'on lui passe, et lui seul : ni le `.env`, ni
+     * l'environnement du processus derrière le dos de l'appelant.
+     */
+    #[Test]
+    public function the_factory_reads_the_registry_it_is_given_and_nothing_else(): void
+    {
+        $registry = self::registry();
+
+        // Le processus ouvre les routes de démonstration ; le registre transmis, non.
+        putenv('ECOSHIELD_RESCUE=1');
+        try {
+            $kernel = AppKernelFactory::create(root: self::root(), envRegistry: $registry, env: 'dev', debug: true);
+        } finally {
+            putenv('ECOSHIELD_RESCUE');
+        }
+
+        $response = $kernel->handle(
+            new ServerRequestFactory()
+                ->createServerRequest('GET', 'http://localhost/api/products/42', self::peer())
+                ->withHeader('Host', 'localhost'),
+        );
+
+        // Fermée, la route relaie vers un amont mort : la réponse ne vient pas du worker.
+        self::assertStringNotContainsString('"served_by"', (string) $response->getBody());
     }
 
     /**
@@ -60,13 +89,13 @@ final class BootSmokeTest extends TestCase
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessageMatches('/APP_DEBUG/');
 
-        AppKernelFactory::create(env: $env, debug: true);
+        AppKernelFactory::create(root: self::root(), envRegistry: self::registry(), env: $env, debug: true);
     }
 
     #[Test]
     public function the_health_probe_answers_through_the_real_pipeline(): void
     {
-        $kernel = AppKernelFactory::create(env: 'dev', debug: true);
+        $kernel = self::kernel();
 
         $response = $kernel->handle(
             new ServerRequestFactory()
@@ -87,7 +116,7 @@ final class BootSmokeTest extends TestCase
     #[Test]
     public function the_default_configuration_relays_the_demonstration_routes(): void
     {
-        $kernel = AppKernelFactory::create(env: 'dev', debug: true);
+        $kernel = self::kernel();
 
         $response = $kernel->handle(
             new ServerRequestFactory()
@@ -104,14 +133,8 @@ final class BootSmokeTest extends TestCase
     #[Test]
     public function a_rescued_route_is_resolved_by_the_router(): void
     {
-        // Le banc et le laboratoire ouvrent les routes de démonstration. La
-        // configuration lit l'environnement une fois, à l'assemblage.
-        putenv('ECOSHIELD_RESCUE=1');
-        try {
-            $kernel = AppKernelFactory::create(env: 'dev', debug: true);
-        } finally {
-            putenv('ECOSHIELD_RESCUE');
-        }
+        // Le banc et le laboratoire ouvrent les routes de démonstration.
+        $kernel = self::kernel(['ECOSHIELD_RESCUE' => '1']);
 
         $response = $kernel->handle(
             new ServerRequestFactory()
@@ -132,7 +155,7 @@ final class BootSmokeTest extends TestCase
     #[Test]
     public function an_untrusted_host_is_refused_before_anything_else(): void
     {
-        $kernel = AppKernelFactory::create(env: 'dev', debug: true);
+        $kernel = self::kernel();
 
         $response = $kernel->handle(
             new ServerRequestFactory()
@@ -143,6 +166,40 @@ final class BootSmokeTest extends TestCase
         self::assertGreaterThanOrEqual(400, $response->getStatusCode());
         // Refusé AVANT le limiteur : un Host forgé ne consomme aucun jeton.
         self::assertFalse($response->hasHeader('RateLimit-Limit'));
+    }
+
+    /**
+     * La passerelle réelle, assemblée comme le fait public/index.php.
+     *
+     * @param array<string, string> $overrides
+     */
+    private static function kernel(array $overrides = []): KernelInterface
+    {
+        return AppKernelFactory::create(
+            root: self::root(),
+            envRegistry: self::registry($overrides),
+            env: 'dev',
+            debug: true,
+        );
+    }
+
+    /** La racine de la passerelle. */
+    private static function root(): string
+    {
+        return dirname(__DIR__, 2);
+    }
+
+    /**
+     * Le registre que construit public/index.php — le `.env`, puis l'environnement
+     * du processus, qui l'emporte —, et par-dessus les valeurs propres au test.
+     *
+     * @param array<string, string> $overrides
+     *
+     * @return array<string, string>
+     */
+    private static function registry(array $overrides = []): array
+    {
+        return array_merge(new DotEnv(self::root())->load(), getenv(), $overrides);
     }
 
     /**
