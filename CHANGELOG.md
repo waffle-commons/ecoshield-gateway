@@ -40,6 +40,11 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 - S-A02-03 (LOW, ecoshield-gateway).
 - S-A02-10 (MEDIUM, ecoshield-gateway).
 - S-A03-03 (MEDIUM, ecoshield-gateway).
+- S-A02-06 (MEDIUM, ecoshield-gateway).
+- **La passerelle de production tourne sur une racine en lecture seule** : seuls `/tmp`, `/config`,
+  `/data` et `var/` restent inscriptibles (tmpfs), sans escalade de privilèges ni autre capacité que
+  celle de lier le port 80. La surcouche de développement lève ce durcissement ; les surcouches de
+  mesure le gardent.
 - **Le pool Redis de l'état partagé borne chaque lecture à une seconde** (RFC-023 §3.2) : sa fabrique
   redevient celle du squelette du framework.
 - **Le client amont garde le garde SSRF du framework**, actif par défaut depuis `0.1.0-beta8` : seul

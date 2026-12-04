@@ -19,6 +19,40 @@ services:
       dockerfile: docker/Dockerfile
       target: prod
     container_name: ecoshield-gateway
+    # Durcissement : racine en lecture seule, aucune escalade de privilèges
+    # (setuid, setgid), et aucune capacité sauf celle de lier le port 80. Le
+    # binaire frankenphp de l'image officielle la porte (setcap) : le noyau
+    # refuse de l'exécuter si l'ensemble borné ne la contient plus.
+    read_only: true
+    security_opt:
+      - 'no-new-privileges:true'
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    # Les seuls dossiers inscriptibles, des tmpfs éphémères (jamais persistés au
+    # redémarrage) : /tmp, l'état de Caddy (XDG_CONFIG_HOME=/config,
+    # XDG_DATA_HOME=/data) et var/ (la racine des envois, le cache fichier s'il
+    # est choisi). Le mode s'écrit en octal, `0o1777` : Compose lit un `1777` nu
+    # comme un nombre décimal, et l'utilisateur de l'image ne pourrait alors rien
+    # y écrire.
+    volumes:
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          mode: 0o1777
+      - type: tmpfs
+        target: /config
+        tmpfs:
+          mode: 0o1777
+      - type: tmpfs
+        target: /data
+        tmpfs:
+          mode: 0o1777
+      - type: tmpfs
+        target: /app/var
+        tmpfs:
+          mode: 0o1777
     environment:
       APP_ENV: prod
       APP_DEBUG: 'false'

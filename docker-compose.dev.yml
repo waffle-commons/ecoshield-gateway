@@ -31,5 +31,13 @@ services:
       APP_DEBUG: 'true'
       # En développement, les routes de démonstration sont ouvertes.
       ECOSHIELD_RESCUE: '1'
-    volumes:
+    # Le code est monté depuis l'hôte, var/ compris (bin/framework-local.sh y
+    # dépose le framework non publié) : le durcissement de la production ne
+    # s'applique pas ici. `!reset` et `!override` remplacent les listes de la
+    # base au lieu de s'y ajouter.
+    read_only: false
+    security_opt: !reset []
+    cap_drop: !reset []
+    cap_add: !reset []
+    volumes: !override
       - ./:/app
