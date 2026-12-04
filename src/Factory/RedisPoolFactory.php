@@ -19,32 +19,70 @@ use Waffle\Commons\Data\Connection\RedisConnectionPool;
 final class RedisPoolFactory
 {
     /**
-     * Construit le pool à partir d'un DSN `redis://[:mot-de-passe@]hôte[:port]`.
+     * RFC-023 §3.2 : délai de lecture, en secondes. Un Redis qui accepte la
+     * connexion puis ne répond plus fait échouer la commande en une seconde au
+     * lieu de bloquer le worker pendant le `default_socket_timeout` de PHP (60 s).
+     */
+    public const float READ_TIMEOUT = 1.0;
+
+    /**
+     * Schémas acceptés, et s'ils exigent TLS. `rediss` et `tls` ne retombent jamais
+     * en clair : un serveur qui ne parle pas TLS fait échouer la connexion.
+     */
+    private const array SCHEMES = ['redis' => false, 'rediss' => true, 'tls' => true];
+
+    /**
+     * Construit le pool à partir d'un DSN `redis://[[utilisateur]:mot-de-passe@]hôte[:port]`,
+     * ou `rediss://…` (`tls://…`) pour une connexion TLS dont le certificat et le nom
+     * d'hôte sont vérifiés. Un utilisateur ACL part avec son mot de passe
+     * (`AUTH utilisateur mot-de-passe`) ; tout autre schéma est refusé.
      *
      * Paresseux comme le pool PDO : aucune connexion n'est ouverte avant le
      * premier emprunt, et la sonde `PING` écarte une connexion morte avant de la
-     * prêter à nouveau.
+     * prêter à nouveau. La connexion s'ouvre en une seconde au plus, et chaque
+     * lecture attend au plus {@see self::READ_TIMEOUT}.
      *
-     * @throws InvalidArgumentException Si le DSN est illisible (son contenu n'est pas
-     *                                  repris dans le message : il peut porter un mot de passe).
+     * @throws InvalidArgumentException Si le DSN est illisible ou que son schéma n'est pas
+     *                                  accepté (son contenu n'est pas repris dans le message :
+     *                                  il peut porter un mot de passe).
      */
-    public static function create(string $dsn): RedisConnectionPool
+    public static function create(#[\SensitiveParameter] string $dsn): RedisConnectionPool
     {
         $parts = parse_url($dsn);
         if ($parts === false) {
             throw new InvalidArgumentException('The Redis DSN cannot be parsed.');
         }
 
+        $scheme = mb_strtolower($parts['scheme'] ?? '');
+        if (!array_key_exists($scheme, self::SCHEMES)) {
+            throw new InvalidArgumentException('The Redis DSN scheme must be redis://, rediss:// or tls://.');
+        }
+
         $host = $parts['host'] ?? '127.0.0.1';
+        $tls = self::SCHEMES[$scheme];
         $port = $parts['port'] ?? 6379;
         $password = array_key_exists('pass', $parts) ? rawurldecode($parts['pass']) : null;
+        $user = array_key_exists('user', $parts) && $parts['user'] !== '' ? rawurldecode($parts['user']) : null;
+        $credentials = $user !== null && $password !== null ? [$user, $password] : $password;
 
         return new RedisConnectionPool(
-            factory: static function () use ($host, $port, $password): Redis {
+            factory: static function () use ($host, $tls, $port, $credentials): Redis {
                 $redis = new Redis();
-                $redis->connect($host, $port, 1.0);
-                if ($password !== null) {
-                    $redis->auth($password);
+                // En TLS, certificat et nom d'hôte vérifiés, jamais de repli en clair ; le
+                // contexte n'est passé qu'à TLS (phpredis tenterait sinon la négociation).
+                $redis->connect(
+                    $tls ? 'tls://' . $host : $host,
+                    $port,
+                    1.0,
+                    null,
+                    0,
+                    0,
+                    $tls ? ['stream' => ['verify_peer' => true, 'verify_peer_name' => true]] : null,
+                );
+                $redis->setOption(Redis::OPT_READ_TIMEOUT, self::READ_TIMEOUT);
+
+                if ($credentials !== null) {
+                    $redis->auth($credentials);
                 }
 
                 return $redis;

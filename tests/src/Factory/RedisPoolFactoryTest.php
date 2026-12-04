@@ -9,6 +9,7 @@ use AppTests\Helper\TestRedis;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\WithoutErrorHandler;
 use PHPUnit\Framework\TestCase;
 use Redis;
 use RedisException;
@@ -31,6 +32,83 @@ final class RedisPoolFactoryTest extends TestCase
         } catch (InvalidArgumentException $refus) {
             self::assertStringNotContainsString('dsn-secret', $refus->getMessage());
         }
+    }
+
+    #[Test]
+    public function an_unknown_scheme_is_refused_without_repeating_the_dsn(): void
+    {
+        foreach (['http://:dsn-secret@redis:6379', 'unix://:dsn-secret@redis', ':dsn-secret@redis:6379'] as $dsn) {
+            try {
+                RedisPoolFactory::create($dsn);
+                self::fail('Seuls redis://, rediss:// et tls:// sont acceptés.');
+            } catch (InvalidArgumentException $refus) {
+                self::assertStringNotContainsString('dsn-secret', $refus->getMessage());
+            }
+        }
+    }
+
+    #[Test]
+    #[WithoutErrorHandler]
+    public function a_tls_dsn_never_falls_back_to_plaintext(): void
+    {
+        // Le Redis des tests ne parle pas TLS : la poignée de main échoue, et la
+        // connexion ne retombe pas en clair.
+        $parts = parse_url(TestRedis::dsn());
+        $host = is_array($parts) ? $parts['host'] ?? 'waffle-redis' : 'waffle-redis';
+        $port = is_array($parts) ? $parts['port'] ?? 6379 : 6379;
+
+        // La couche de flux signale l'échec de la poignée de main par deux
+        // avertissements PHP avant que phpredis ne lève : c'est l'effet attendu
+        // ici. Ils ne sont écartés que le temps de ce test, par le gestionnaire
+        // de PHP (celui de PHPUnit est retiré pour ce seul test).
+        $reporting = error_reporting(E_ALL & ~E_WARNING);
+
+        try {
+            foreach (['rediss', 'tls'] as $scheme) {
+                $pool = RedisPoolFactory::create(sprintf('%s://%s:%d', $scheme, $host, $port));
+
+                try {
+                    $pool->acquire();
+                    self::fail($scheme . ' :// ne doit jamais retomber en clair.');
+                } catch (DatabaseException $error) {
+                    self::assertInstanceOf(RedisException::class, $error->getPrevious(), $scheme);
+                }
+            }
+        } finally {
+            error_reporting($reporting);
+        }
+    }
+
+    #[Test]
+    public function an_acl_user_is_sent_with_its_password(): void
+    {
+        // Sans utilisateur, le Redis des tests répond « AUTH … without any password
+        // configured » ; avec un utilisateur, c'est la paire qu'il refuse.
+        $parts = parse_url(TestRedis::dsn());
+        $host = is_array($parts) ? $parts['host'] ?? 'waffle-redis' : 'waffle-redis';
+        $port = is_array($parts) ? $parts['port'] ?? 6379 : 6379;
+        $pool = RedisPoolFactory::create(sprintf('redis://quelqu-un:pas-le-bon@%s:%d', $host, $port));
+
+        try {
+            $pool->acquire();
+            self::fail('AUTH aurait dû refuser la paire.');
+        } catch (DatabaseException $error) {
+            $cause = $error->getPrevious();
+            self::assertInstanceOf(RedisException::class, $cause);
+            self::assertMatchesRegularExpression('/WRONGPASS/', $cause->getMessage());
+        }
+    }
+
+    #[Test]
+    public function every_read_is_bounded_by_the_read_timeout(): void
+    {
+        $pool = RedisPoolFactory::create(TestRedis::dsn());
+        $lease = $pool->acquire();
+        $client = $lease->client();
+        self::assertInstanceOf(Redis::class, $client);
+
+        self::assertEqualsWithDelta(RedisPoolFactory::READ_TIMEOUT, $client->getOption(Redis::OPT_READ_TIMEOUT), 0.001);
+        $pool->release($lease);
     }
 
     #[Test]
