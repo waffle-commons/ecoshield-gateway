@@ -32,7 +32,6 @@ use Waffle\Commons\Http\Factory\UriFactory;
 use Waffle\Commons\Log\StreamLogger;
 use Waffle\Commons\Pipeline\CoreRoutingMiddleware;
 use Waffle\Commons\Pipeline\Middleware\SecureHeadersMiddleware;
-use Waffle\Commons\Pipeline\Middleware\TrustedHostMiddleware;
 use Waffle\Commons\Pipeline\MiddlewareStack;
 use Waffle\Commons\Routing\Router;
 use Waffle\Commons\Security\Container\SecureContainer;
@@ -56,8 +55,23 @@ final class AppKernelFactory
     /** Durée de vie par défaut d'une entrée de cache, en secondes. */
     private const int DEFAULT_CACHE_TTL = 30;
 
+    /**
+     * @throws RuntimeException Quand le mode debug est demandé hors de dev et de test.
+     */
     public static function create(string $env = Constant::ENV_PROD, bool $debug = false): KernelInterface
     {
+        // Toute valeur d'APP_ENV autre que dev ou test compte comme une production,
+        // le banc compris : une faute de frappe ne désarme aucune protection. Le
+        // debug y est refusé — les traces d'erreur détaillées exposeraient
+        // l'intérieur de la passerelle.
+        $production = !in_array($env, [Constant::ENV_DEV, Constant::ENV_TEST], true);
+        if ($debug && $production) {
+            throw new RuntimeException(
+                'APP_DEBUG may be on only with APP_ENV=dev or test: detailed error traces would expose internals. '
+                . 'Set APP_DEBUG=false (or 0) for this environment.',
+            );
+        }
+
         /** @var string $root */
         $root = APP_ROOT;
 
@@ -134,13 +148,9 @@ final class AppKernelFactory
             logger: $logger,
         ));
 
-        // `getArray()` rend un tableau non typé : le middleware attend une
-        // list<string>, et une entrée non-chaîne dans l'allow-list serait un
-        // trou de sécurité silencieux plutôt qu'une erreur de configuration.
-        $trustedHosts = array_values(array_filter($config->getArray('waffle.trusted_hosts') ?? [], is_string(...)));
-        if ($trustedHosts !== []) {
-            $stack->add(middleware: new TrustedHostMiddleware($trustedHosts));
-        }
+        // Le contrôle d'hôte, en tête : vide, l'allow-list ne le désactive qu'en
+        // développement. Voir TrustedHostFactory.
+        $stack->add(middleware: TrustedHostFactory::middleware($config, $production));
 
         // Limitation de débit de TOUT le trafic (NET-01) : après le contrôle
         // d'hôte, pour qu'un Host forgé ne consomme aucun jeton, et avant le

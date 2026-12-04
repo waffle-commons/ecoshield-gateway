@@ -7,8 +7,10 @@ namespace AppTests;
 use App\Factory\AppKernelFactory;
 use App\Kernel;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 use Waffle\Commons\Http\Factory\ServerRequestFactory;
 
 /**
@@ -35,6 +37,30 @@ final class BootSmokeTest extends TestCase
     public function the_gateway_assembles(): void
     {
         self::assertInstanceOf(Kernel::class, AppKernelFactory::create(env: 'dev', debug: true));
+    }
+
+    /**
+     * Toute valeur d'APP_ENV autre que dev ou test compte comme une production :
+     * le banc, et une faute de frappe, compris.
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function productionEnvironments(): iterable
+    {
+        yield 'prod' => ['prod'];
+        yield 'bench' => ['bench'];
+        yield 'staging' => ['staging'];
+        yield 'valeur inconnue' => ['preprod'];
+    }
+
+    #[Test]
+    #[DataProvider('productionEnvironments')]
+    public function debug_is_refused_outside_dev_and_test(string $env): void
+    {
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessageMatches('/APP_DEBUG/');
+
+        AppKernelFactory::create(env: $env, debug: true);
     }
 
     #[Test]
