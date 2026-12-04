@@ -220,32 +220,55 @@ final class UpstreamClientFactoryTest extends TestCase
     }
 
     /**
+     * Les mêmes amonts, sans leur cible.
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function upstreamsAlone(): iterable
+    {
+        foreach (self::upstreams() as $name => [$upstream]) {
+            yield $name => [$upstream];
+        }
+    }
+
+    /**
      * Le garde SSRF du client (actif par défaut depuis 0.1.0-beta8) refuse toute
-     * adresse non publique. Seul l'amont configuré en est exempté : il échoue au
-     * transport (rien n'écoute sur le port 1), quand toute autre adresse de
-     * bouclage est refusée avant la moindre connexion.
+     * adresse non publique. L'amont configuré en est exempté : il échoue au
+     * transport, puisque rien n'écoute sur le port 1.
      */
     #[Test]
     #[DataProvider('upstreams')]
-    public function only_the_configured_upstream_is_exempt_from_the_ssrf_guard(string $upstream, string $target): void
+    public function the_configured_upstream_passes_the_ssrf_guard(string $upstream, string $target): void
     {
-        $client = UpstreamClientFactory::create(
+        $client = self::clientFor($upstream);
+
+        $this->expectException(NetworkException::class);
+        $client->sendRequest(new RequestFactory()->createRequest('GET', $target));
+    }
+
+    /**
+     * Toute autre adresse de bouclage reste refusée, avant la moindre connexion.
+     */
+    #[Test]
+    #[DataProvider('upstreamsAlone')]
+    public function any_other_private_address_is_refused_by_the_ssrf_guard(string $upstream): void
+    {
+        $client = self::clientFor($upstream);
+
+        $this->expectException(SsrfException::class);
+        $client->sendRequest(new RequestFactory()->createRequest('GET', 'http://127.0.0.2:1/'));
+    }
+
+    /** Une seule tentative : c'est le garde qui est vérifié, pas la politique de reprise. */
+    private static function clientFor(string $upstream): RetryingClient
+    {
+        return UpstreamClientFactory::create(
             new StubConfig([...self::FAST, 'waffle.http_client.resilience.max_attempts' => '1']),
             new UriFactory()->createUri($upstream),
             new ResponseFactory(),
             new StreamFactory(),
             new NullLogger(),
         );
-
-        try {
-            $client->sendRequest(new RequestFactory()->createRequest('GET', $target));
-            self::fail('Rien n\'écoute sur le port 1.');
-        } catch (NetworkException) {
-            // Le garde a laissé passer l'amont : c'est le transport qui échoue.
-        }
-
-        $this->expectException(SsrfException::class);
-        $client->sendRequest(new RequestFactory()->createRequest('GET', 'http://127.0.0.2:1/'));
     }
 
     #[Test]
