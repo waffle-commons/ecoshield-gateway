@@ -34,6 +34,9 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 - S-A08-01.
 - S-A02-05.
 - S-A03-04 (LOW, ecoshield-gateway).
+- **Le client amont garde le garde SSRF du framework**, actif par défaut depuis `0.1.0-beta8` : seul
+  l'amont configuré (`gateway.upstream`) en est exempté, par son nom ou, pour une adresse littérale, par
+  la plage qui ne contient qu'elle. Toute autre adresse non publique est refusée avant la connexion.
 
 ---
 

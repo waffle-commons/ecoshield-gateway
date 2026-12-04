@@ -11,6 +11,7 @@ use AppTests\Helper\StubConfig;
 use AppTests\Helper\TestRedis;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\RequestInterface;
@@ -23,9 +24,11 @@ use Waffle\Commons\Contracts\HttpClient\TimeoutPolicy;
 use Waffle\Commons\Http\Factory\RequestFactory;
 use Waffle\Commons\Http\Factory\ResponseFactory;
 use Waffle\Commons\Http\Factory\StreamFactory;
+use Waffle\Commons\Http\Factory\UriFactory;
 use Waffle\Commons\Http\Response;
 use Waffle\Commons\HttpClient\Exception\CircuitOpenException;
 use Waffle\Commons\HttpClient\Exception\NetworkException;
+use Waffle\Commons\HttpClient\Exception\SsrfException;
 use Waffle\Commons\HttpClient\Resilience\RetryingClient;
 
 /**
@@ -188,6 +191,7 @@ final class UpstreamClientFactoryTest extends TestCase
         // Disjoncteur absent : son DSN n'est même pas lu.
         self::assertInstanceOf(RetryingClient::class, UpstreamClientFactory::create(
             new StubConfig($unreadable),
+            new UriFactory()->createUri('http://legacy:80'),
             new ResponseFactory(),
             new StreamFactory(),
             new NullLogger(),
@@ -196,10 +200,52 @@ final class UpstreamClientFactoryTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
         UpstreamClientFactory::create(
             new StubConfig([...$unreadable, 'waffle.http_client.breaker.enabled' => 'true']),
+            new UriFactory()->createUri('http://legacy:80'),
             new ResponseFactory(),
             new StreamFactory(),
             new NullLogger(),
         );
+    }
+
+    /**
+     * L'amont configuré, sous ses trois formes : IPv4, IPv6 et nom d'hôte.
+     *
+     * @return iterable<string, array{string, string}>
+     */
+    public static function upstreams(): iterable
+    {
+        yield 'IPv4' => ['http://127.0.0.1:1', 'http://127.0.0.1:1/'];
+        yield 'IPv6' => ['http://[::1]:1', 'http://[::1]:1/'];
+        yield 'nom' => ['http://localhost:1', 'http://localhost:1/'];
+    }
+
+    /**
+     * Le garde SSRF du client (actif par défaut depuis 0.1.0-beta8) refuse toute
+     * adresse non publique. Seul l'amont configuré en est exempté : il échoue au
+     * transport (rien n'écoute sur le port 1), quand toute autre adresse de
+     * bouclage est refusée avant la moindre connexion.
+     */
+    #[Test]
+    #[DataProvider('upstreams')]
+    public function only_the_configured_upstream_is_exempt_from_the_ssrf_guard(string $upstream, string $target): void
+    {
+        $client = UpstreamClientFactory::create(
+            new StubConfig([...self::FAST, 'waffle.http_client.resilience.max_attempts' => '1']),
+            new UriFactory()->createUri($upstream),
+            new ResponseFactory(),
+            new StreamFactory(),
+            new NullLogger(),
+        );
+
+        try {
+            $client->sendRequest(new RequestFactory()->createRequest('GET', $target));
+            self::fail('Rien n\'écoute sur le port 1.');
+        } catch (NetworkException) {
+            // Le garde a laissé passer l'amont : c'est le transport qui échoue.
+        }
+
+        $this->expectException(SsrfException::class);
+        $client->sendRequest(new RequestFactory()->createRequest('GET', 'http://127.0.0.2:1/'));
     }
 
     #[Test]

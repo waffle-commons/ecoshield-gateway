@@ -7,6 +7,7 @@ namespace App\Factory;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\StreamFactoryInterface;
+use Psr\Http\Message\UriInterface;
 use Psr\Log\LoggerInterface;
 use Waffle\Commons\Contracts\CircuitBreaker\CircuitBreakerPolicy;
 use Waffle\Commons\Contracts\CircuitBreaker\CircuitStateStorageInterface;
@@ -18,6 +19,7 @@ use Waffle\Commons\HttpClient\Client;
 use Waffle\Commons\HttpClient\Resilience\CircuitBreakerClient;
 use Waffle\Commons\HttpClient\Resilience\CircuitObservers;
 use Waffle\Commons\HttpClient\Resilience\RetryingClient;
+use Waffle\Commons\HttpClient\Security\SsrfGuard;
 
 /**
  * Le client vers le monolithe (NET-02/03, RFC-024) :
@@ -46,21 +48,48 @@ final class UpstreamClientFactory
     /**
      * Le client amont tel que la passerelle l'utilise. Le disjoncteur n'est posé
      * que si `waffle.http_client.breaker.enabled` est vrai.
+     *
+     * Le garde SSRF du client, actif par défaut depuis `0.1.0-beta8`, refuse toute
+     * adresse non publique. L'amont est fixé par l'exploitant (`gateway.upstream`),
+     * jamais par le client, et c'est précisément une adresse interne : il est le
+     * seul hôte exempté, et le garde reste strict pour tout le reste.
      */
     public static function create(
         ConfigInterface $config,
+        UriInterface $upstream,
         ResponseFactoryInterface $responseFactory,
         StreamFactoryInterface $streamFactory,
         LoggerInterface $logger,
     ): RetryingClient {
         $storage = $config->getBool(self::BREAKER . 'enabled') === true ? self::circuitStorage($config) : null;
+        $guard = new SsrfGuard(allowedHosts: self::allowedHosts($upstream->getHost()));
 
         return self::resilient(
-            new Client($responseFactory, $streamFactory)->withTimeouts(self::timeouts($config)),
+            new Client($responseFactory, $streamFactory, $guard)->withTimeouts(self::timeouts($config)),
             $config,
             $storage,
             $logger,
         );
+    }
+
+    /**
+     * L'entrée d'allow-list de l'amont : son nom, ou pour une adresse littérale,
+     * la plage qui ne contient qu'elle.
+     *
+     * @return list<string>
+     */
+    private static function allowedHosts(string $host): array
+    {
+        $address = trim($host, '[]');
+        if (filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+            return [$address . '/32'];
+        }
+
+        if (filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false) {
+            return [$address . '/128'];
+        }
+
+        return [$host];
     }
 
     /**

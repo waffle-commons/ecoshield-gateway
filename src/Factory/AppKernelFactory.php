@@ -83,22 +83,17 @@ final class AppKernelFactory
         // Délais bornés, reprises des seules méthodes idempotentes, disjoncteur
         // partagé dans Redis (NET-02/03) : voir UpstreamClientFactory.
         //
-        // Aucun SsrfGuard n'est câblé, et c'est un choix, pas un oubli : la
-        // destination est FIXÉE par l'exploitant (`gateway.upstream`), jamais
+        // La destination est FIXÉE par l'exploitant (`gateway.upstream`), jamais
         // par le client — ProxyController ne reprend du message entrant que le
-        // chemin et la query. Un guard SSRF rejetterait au contraire l'adressage
-        // interne qui est précisément la raison d'être d'une passerelle
-        // (`http://legacy:80` n'est pas routable publiquement).
-        $client = UpstreamClientFactory::create($config, $responseFactory, $streamFactory, $logger);
+        // chemin et la query. Le garde SSRF du client exempte cet amont, et lui
+        // seul : `http://legacy:80` n'est pas routable publiquement, et c'est
+        // précisément la raison d'être d'une passerelle.
+        $upstream = new UriFactory()->createUri($config->getString('gateway.upstream') ?? 'http://legacy:80');
+        $client = UpstreamClientFactory::create($config, $upstream, $responseFactory, $streamFactory, $logger);
 
-        $upstream = $config->getString('gateway.upstream') ?? 'http://legacy:80';
         $container->set(
             ProxyController::class,
-            new ProxyController(
-                client: $client,
-                requestFactory: $requestFactory,
-                upstream: new UriFactory()->createUri($upstream),
-            ),
+            new ProxyController(client: $client, requestFactory: $requestFactory, upstream: $upstream),
         );
 
         // --- Le Shield --------------------------------------------------------
