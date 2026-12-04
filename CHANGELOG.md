@@ -32,6 +32,7 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 
 - S-A01-09.
 - S-A08-01.
+- S-A02-05.
 
 ---
 

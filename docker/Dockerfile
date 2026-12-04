@@ -2,9 +2,9 @@
 #
 # EcoShield Gateway — image FrankenPHP (mode worker).
 #
-# FrankenPHP 1.13.2 sur PHP 8.5.12 : les publications de sécurité du 2026-10-21
-# (PHP2Shell, CVE-2026-109618 et CVE-2026-109619), auxquelles 1.12.2 était exposée.
-ARG FRANKEN_VERSION='1.13.2'
+# FrankenPHP 1.13.6 sur PHP 8.5.13 (Caddy 2.11.9) : la version du squelette et des
+# moteurs du banc de l'écosystème.
+ARG FRANKEN_VERSION='1.13.6'
 ARG PHP_VERSION='8'
 ARG OS='trixie'
 # Digest de l'image de base : une étiquette bouge, un digest non (construction
@@ -12,7 +12,7 @@ ARG OS='trixie'
 # `étiquette@digest` par le seul digest, donc un digest oublié construit
 # l'ancienne image. Le nouveau : `docker pull dunglas/frankenphp:<version>-php8-trixie`,
 # puis `docker image inspect --format '{{index .RepoDigests 0}}'` sur la même étiquette.
-ARG FRANKEN_DIGEST='@sha256:8a7a935deb33959200628497b8201423c8b777d513a62ac1b69a91c624afdb3d'
+ARG FRANKEN_DIGEST='@sha256:16459935c294791b28d6895cc4b155b99c0bdbb61c7cacc63ac96785db12ca57'
 # Composer, épinglé de la même façon : `composer:latest` changeait d'installeur
 # d'une construction à l'autre, sans que rien ne le signale.
 ARG COMPOSER_VERSION='2.10.3'
