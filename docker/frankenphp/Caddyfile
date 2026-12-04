@@ -29,11 +29,29 @@
 		}
 	}
 	order php_server before file_server
+
+	# Délais de lecture bornés : Caddy n'en a aucun par défaut pour le corps, qu'un
+	# thread FrankenPHP lit. Un client lent ne garde plus un worker indéfiniment ;
+	# un envoi légitime plus lent que 30 s demande d'augmenter CADDY_READ_BODY_TIMEOUT.
+	servers {
+		timeouts {
+			read_header {$CADDY_READ_HEADER_TIMEOUT:10s}
+			read_body {$CADDY_READ_BODY_TIMEOUT:30s}
+			idle {$CADDY_IDLE_TIMEOUT:2m}
+		}
+	}
 }
 
 {$SERVER_NAME:localhost} {
 	root * public/
 	encode zstd gzip
+
+	# Corps refusé (413) au-delà de la limite, avant d'occuper un thread worker. La
+	# passerelle relaie les corps en flux sans les accumuler : la limite est un
+	# plafond d'exploitation, réglable par CADDY_MAX_BODY_SIZE.
+	request_body {
+		max_size {$CADDY_MAX_BODY_SIZE:16MiB}
+	}
 
 	php_server {
 		resolve_root_symlink
