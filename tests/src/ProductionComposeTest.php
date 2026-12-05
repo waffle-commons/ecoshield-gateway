@@ -15,13 +15,17 @@ use PHPUnit\Framework\TestCase;
  * lier le port 80. Un worker compromis ne peut écrire que dans des tmpfs
  * éphémères. La surcouche de développement, qui monte le code de l'hôte, lève ce
  * durcissement ; les surcouches de mesure le gardent, pour mesurer ce qui est
- * déployé.
+ * déployé. Les images tirées d'un registre sont épinglées par digest, un seul par
+ * image.
  */
 #[CoversNothing]
 final class ProductionComposeTest extends TestCase
 {
     /** Une adresse de publication sur la boucle locale : littérale, ou une variable qui y revient par défaut. */
     private const string LOOPBACK = '/^(127\.0\.0\.1|\$\{[A-Z_]+:-127\.0\.0\.1\}):/';
+
+    /** Une image épinglée : `dépôt:étiquette@sha256:<64 hexadécimaux>`. */
+    private const string PINNED = '/^([\w.\/-]+:[\w.-]+)@(sha256:[0-9a-f]{64})$/';
 
     #[Test]
     public function the_gateway_runs_read_only_without_privileges(): void
@@ -109,6 +113,62 @@ final class ProductionComposeTest extends TestCase
 
         // Les surcharges de mesure publient le monolithe : sans elles, le test ne prouverait rien.
         self::assertGreaterThanOrEqual(2, $published);
+    }
+
+    /**
+     * Une image tirée d'un registre l'est par digest, et une même image porte le
+     * même digest partout : dans chaque fichier compose comme dans la CI, qui lance
+     * le Redis de la pile pour ses tests. Une montée qui oublierait un fichier ferait
+     * tourner deux images différentes sous le même nom.
+     */
+    #[Test]
+    public function every_pulled_image_is_pinned_with_one_digest_everywhere(): void
+    {
+        $images = [];
+        foreach (self::files(dirname(__DIR__, 2) . '/docker-compose*.yml') as $file) {
+            foreach (array_filter(self::services($file), is_array(...)) as $name => $service) {
+                // Une image construite ici (`build`), ou retirée (`!reset`), ne se tire pas.
+                if (array_key_exists('build', $service) || !is_string($service['image'] ?? null)) {
+                    continue;
+                }
+
+                $images[basename($file) . ' ' . $name] = $service['image'];
+            }
+        }
+
+        $workflow = yaml_parse_file(dirname(__DIR__, 2) . '/.github/workflows/main.yml');
+        self::assertIsArray($workflow);
+        $jobs = $workflow['jobs'] ?? null;
+        self::assertIsArray($jobs);
+        foreach ($jobs as $job => $definition) {
+            self::assertIsArray($definition);
+            $services = $definition['services'] ?? [];
+            self::assertIsArray($services);
+            foreach ($services as $name => $service) {
+                self::assertIsArray($service);
+                $images['main.yml ' . $job . ' ' . $name] = $service['image'] ?? null;
+            }
+        }
+
+        $digests = [];
+        foreach ($images as $where => $image) {
+            self::assertIsString($image, $where);
+            $parts = [];
+            self::assertSame(1, preg_match(self::PINNED, $image, $parts), $where);
+            $reference = $parts[1] ?? null;
+            $digest = $parts[2] ?? null;
+            self::assertIsString($reference, $where);
+            self::assertIsString($digest, $where);
+            $digests[$reference][$digest][] = $where;
+        }
+
+        foreach ($digests as $reference => $seen) {
+            self::assertCount(1, $seen, $reference . ' : ' . implode(' ; ', array_keys($seen)));
+        }
+
+        // La pile, le laboratoire, le banc et la CI : sans eux, le test ne prouverait rien.
+        self::assertArrayHasKey('redis:7-alpine', $digests);
+        self::assertArrayHasKey('postgres:17-alpine', $digests);
     }
 
     /**

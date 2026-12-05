@@ -93,6 +93,9 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 - **Composer 2.11.2**, au lieu de 2.10.3, dans l'image et dans l'installation du monolithe du banc
   (`bench/legacy-symfony/bootstrap.sh`) : la version et le digest du squelette du framework. Un test
   vérifie que les deux épinglages restent identiques.
+- **Redis et PostgreSQL prennent les images du squelette du framework** (`redis:7-alpine` et
+  `postgres:17-alpine`, à ses digests) : dans la pile, le laboratoire, le banc et la CI. Un test vérifie
+  que chaque image tirée d'un registre est épinglée par digest, et qu'elle porte le même partout.
 
 ---
 

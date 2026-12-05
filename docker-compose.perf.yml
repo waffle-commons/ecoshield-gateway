@@ -109,9 +109,9 @@ services:
   # serré que les sujets — c'est une infrastructure partagée, et la brider ferait
   # d'elle le goulot d'étranglement commun, ce qui écraserait précisément l'écart
   # que la campagne cherche à mesurer. Même choix que `bench-postgres` côté
-  # écosystème.
+  # écosystème, et la même image : celle du squelette du framework, à son digest.
   bench-postgres:
-    image: postgres:17-alpine@sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193
+    image: postgres:17-alpine@sha256:526f86d93c6ea08fd3f1fe5605650cacc781b2c6013169a0ad8f42c7d3d84f32
     container_name: ecoshield-postgres
     cpus: 2
     mem_limit: 1g
