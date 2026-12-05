@@ -90,6 +90,9 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 - **Le proxy confie la cible et la piste de transfert à deux collaborateurs** (`UpstreamTarget`,
   `ForwardedHeaders`) ; ses invariants restent vérifiés de bout en bout, chaque cas passant par
   `ProxyController::proxy()`.
+- **Composer 2.11.2**, au lieu de 2.10.3, dans l'image et dans l'installation du monolithe du banc
+  (`bench/legacy-symfony/bootstrap.sh`) : la version et le digest du squelette du framework. Un test
+  vérifie que les deux épinglages restent identiques.
 
 ---
 

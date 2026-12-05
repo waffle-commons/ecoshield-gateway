@@ -14,9 +14,12 @@ ARG OS='trixie'
 # puis `docker image inspect --format '{{index .RepoDigests 0}}'` sur la même étiquette.
 ARG FRANKEN_DIGEST='@sha256:16459935c294791b28d6895cc4b155b99c0bdbb61c7cacc63ac96785db12ca57'
 # Composer, épinglé de la même façon : `composer:latest` changeait d'installeur
-# d'une construction à l'autre, sans que rien ne le signale.
-ARG COMPOSER_VERSION='2.10.3'
-ARG COMPOSER_DIGEST='@sha256:da624c2c705d54e2f5a9bb77a5dc6c7d091711433ebefd7035672e84c2010fee'
+# d'une construction à l'autre, sans que rien ne le signale. La version et le
+# digest sont ceux du squelette du framework, et ceux qu'installe le monolithe du
+# banc (`bench/legacy-symfony/bootstrap.sh`) : un test vérifie que les deux
+# épinglages restent identiques.
+ARG COMPOSER_VERSION='2.11.2'
+ARG COMPOSER_DIGEST='@sha256:919efe8e62179c71dfd31fad035fd671fe7454211c6b2aa30a10af0ab4acedba'
 
 FROM composer:${COMPOSER_VERSION}${COMPOSER_DIGEST} AS composer-bin
 

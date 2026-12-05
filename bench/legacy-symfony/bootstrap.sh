@@ -41,7 +41,7 @@ APP="$HERE/app"
 # Images épinglées par digest : une étiquette bouge, un digest non. PHP est celui
 # de l'image FPM du monolithe (8.3) ; Composer est celui de l'image de la passerelle.
 PHP_CLI_IMAGE='php:8.3-cli-alpine@sha256:25bcb4f1ce4f13651c0f89a6a2db2b14ac5a75555d3553fa03c83dff6d6966a8'
-COMPOSER_IMAGE='composer:2.10.3@sha256:da624c2c705d54e2f5a9bb77a5dc6c7d091711433ebefd7035672e84c2010fee'
+COMPOSER_IMAGE='composer:2.11.2@sha256:919efe8e62179c71dfd31fad035fd671fe7454211c6b2aa30a10af0ab4acedba'
 
 step() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 
