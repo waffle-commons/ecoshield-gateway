@@ -63,6 +63,9 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
   banc et le laboratoire seuls. Les surcharges de mesure ne le publient plus que sur la boucle locale
   (`LEGACY_BIND`, par défaut `127.0.0.1`), et un test vérifie que seule la passerelle est publiée
   au-delà.
+- **La CI ne garde pas son jeton** : chaque `actions/checkout` porte `persist-credentials: false`, et le
+  jeton du workflow ne fait que lire le dépôt (`permissions: contents: read`), comme dans les composants
+  du framework. Un test le vérifie.
 
 ### Modifié
 

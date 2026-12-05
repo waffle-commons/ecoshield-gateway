@@ -12,7 +12,8 @@ use PHPUnit\Framework\TestCase;
  * La CI ne fait confiance à aucune étiquette mobile : chaque action est épinglée
  * sur un commit (40 caractères hexadécimaux, la version en commentaire), comme
  * dans les composants du framework, et le scanner de secrets sur le condensat de
- * son image. Dependabot propose les montées de version des actions et des
+ * son image. Son jeton ne fait que lire le dépôt, et aucune extraction ne le
+ * garde. Dependabot propose les montées de version des actions et des
  * dépendances Composer.
  */
 #[CoversNothing]
@@ -57,6 +58,45 @@ final class ContinuousIntegrationTest extends TestCase
             '/uses: trufflesecurity\/trufflehog@[0-9a-f]{40} # v(\d+\.\d+\.\d+)\n(?:\s+.*\n)*?\s+version: \1@sha256:[0-9a-f]{64}\n/',
             $workflow,
         );
+    }
+
+    /**
+     * Le jeton du workflow ne fait que lire le dépôt, et aucun job ne l'élargit.
+     * Aucune extraction ne le garde dans `.git/config`, où une étape suivante (un
+     * plugin Composer, un test) pourrait le lire.
+     */
+    #[Test]
+    public function the_workflow_token_only_reads_and_no_checkout_keeps_it(): void
+    {
+        $workflow = yaml_parse_file(dirname(__DIR__, 2) . '/.github/workflows/main.yml');
+        self::assertIsArray($workflow);
+        self::assertSame(['contents' => 'read'], $workflow['permissions'] ?? null);
+
+        $jobs = $workflow['jobs'] ?? null;
+        self::assertIsArray($jobs);
+
+        $checkouts = 0;
+        foreach ($jobs as $job => $definition) {
+            self::assertIsArray($definition);
+            self::assertArrayNotHasKey('permissions', $definition, (string) $job);
+
+            $steps = $definition['steps'] ?? [];
+            self::assertIsArray($steps);
+            foreach ($steps as $step) {
+                self::assertIsArray($step);
+                $uses = $step['uses'] ?? null;
+                if (!is_string($uses) || !str_starts_with($uses, 'actions/checkout@')) {
+                    continue;
+                }
+
+                ++$checkouts;
+                $with = $step['with'] ?? null;
+                self::assertIsArray($with, (string) $job);
+                self::assertFalse($with['persist-credentials'] ?? null, (string) $job);
+            }
+        }
+
+        self::assertGreaterThan(0, $checkouts);
     }
 
     #[Test]
