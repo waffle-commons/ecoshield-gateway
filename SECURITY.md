@@ -95,11 +95,31 @@ ajouté en dernier, là où un consommateur correct le lit.
 ### Cache fail-safe
 
 Le bouclier **refuse de mutualiser bien plus qu'il n'accepte** — c'est délibéré, car servir la
-réponse privée d'un client à un autre est la fuite classique des caches de passerelle :
+réponse privée d'un client à un autre est la fuite classique des caches de passerelle. Il ne
+mutualise jamais :
 
-- toute méthode autre que `GET`/`HEAD` ;
-- **toute requête portant `Authorization` ou `Cookie`** ;
-- toute réponse autre que `200`, ou portant `Set-Cookie`, `Cache-Control: no-store` ou `private`.
+- une méthode autre que `GET`/`HEAD` ;
+- **une requête portant `Authorization`, `Cookie`, ou un en-tête dont le nom désigne un secret** :
+  un nom qui contient `auth`, `cookie`, `token`, `apikey` ou `api-key`, `session`, `secret`,
+  `signature`, `credential`, `password`, `jwt` ou `bearer` (`X-Api-Key`, `X-Auth-Token`…). Une telle
+  requête ne consulte ni n'alimente le cache ;
+- une réponse autre que `200`, ou portant `Set-Cookie`, `Cache-Control: no-store` ou `private` ;
+- une réponse dont `Vary` nomme `*`, ou un en-tête que la clé ne distingue pas.
+
+**Deux requêtes ne partagent une entrée que si elles demandent la même représentation** : la clé
+distingue la méthode, le schéma, l'hôte, le port, le chemin, la chaîne de requête, et les en-têtes
+`Accept`, `Accept-Encoding`, `Accept-Language` et `Origin`. Une réponse est gardée pendant la durée
+que fixe la passerelle (`gateway.shield.ttl`, 30 s par défaut), pas celle qu'annonce l'amont, et
+seulement si son corps tient dans `gateway.shield.max_body_bytes` (256 Kio par défaut) : au-delà, ou
+de taille inconnue, elle traverse en flux sans être gardée.
+
+**Limite acceptée : une réponse personnalisée doit le déclarer.** Le bouclier reconnaît un en-tête
+d'identité à son nom, et la passerelle relaie à l'amont tous les autres en-têtes de bout en bout.
+Une réponse `200` qui dépend d'un en-tête que ce filtre ne reconnaît pas (`X-User-Id`, `X-Tenant`,
+un certificat client qu'un proxy transmet) ou de l'adresse du client (`X-Forwarded-For`, hors de la
+clé) est donc mutualisée si l'amont ne dit rien. Un amont dont les réponses varient ainsi les marque
+`Cache-Control: private` ou `no-store`, ou nomme l'en-tête dans `Vary` : le bouclier ne les garde
+alors pas.
 
 ### Limitation de débit de tout le trafic
 

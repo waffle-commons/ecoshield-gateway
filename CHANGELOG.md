@@ -66,6 +66,10 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 - **La CI ne garde pas son jeton** : chaque `actions/checkout` porte `persist-credentials: false`, et le
   jeton du workflow ne fait que lire le dépôt (`permissions: contents: read`), comme dans les composants
   du framework. Un test le vérifie.
+- **`SECURITY.md` décrit le Shield tel qu'il s'applique** : ce qu'il refuse de mutualiser, ce que sa
+  clé distingue, sa durée de vie et son plafond de taille. Il énonce la limite acceptée : une réponse
+  qui dépend d'un en-tête d'identité que le filtre ne reconnaît pas, ou de l'adresse du client, doit le
+  déclarer (`Cache-Control: private` ou `no-store`, ou `Vary` sur cet en-tête).
 
 ### Modifié
 
