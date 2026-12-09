@@ -110,6 +110,11 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 - **Dependabot ne suit pas les images, par choix** : épinglées par digest sur celles du squelette du
   framework, elles se mettent à jour à la main, dans tous les fichiers à la fois (`CONTRIBUTING.md`
   décrit la marche à suivre). Un test vérifie que Dependabot ne suit que les actions et Composer.
+- **Les reprises et le disjoncteur prennent les bornes des contrats `0.1.0-beta8`** : 1 à 10 tentatives,
+  des délais de 1 à 60000 ms et un budget de 1 à 120000 ms (`base_delay_ms` ≤ `max_delay_ms` ≤
+  `budget_ms`) ; 1 à 100 % d'échecs, 1 à 3600 s de fenêtre et de refroidissement, 1 à 10 appels
+  d'essai. Une valeur hors bornes fait échouer le démarrage, pour le disjoncteur quand il est actif ;
+  les valeurs livrées y tiennent, et `config/app.yaml` rappelle les bornes.
 
 ---
 

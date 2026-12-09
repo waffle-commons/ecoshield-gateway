@@ -82,6 +82,10 @@ waffle:
     # cas vaut ce budget plus un transfert complet (RFC-024 §3.3), 25 s ici.
     # `max_attempts: 1` coupe les reprises. La passerelle ne rejoue jamais un
     # POST ni un PATCH : `retry_non_idempotent` n'est pas lue.
+    # Bornes du contrat : 1 à 10 tentatives, `base_delay_ms` et `max_delay_ms` de
+    # 1 à 60000 ms, `budget_ms` de 1 à 120000 ms, et `base_delay_ms` ≤
+    # `max_delay_ms` ≤ `budget_ms` ; une valeur hors bornes fait échouer le
+    # démarrage.
     resilience:
       connect_timeout_ms: 1000
       total_timeout_ms: 10000
@@ -93,9 +97,13 @@ waffle:
     # toutes les instances : il s'ouvre quand `failure_rate_percent` % des appels
     # échouent (réseau, ou 502, 503 et 504) sur `window_seconds`, à partir de
     # `minimum_calls` appels. Un 500 est une erreur de l'application, pas une panne
-    # de l'amont : un client qui en provoque n'ouvre pas le circuit pour les autres. Ouvert, la passerelle répond 503 sans appeler le monolithe ; après
+    # de l'amont : un client qui en provoque n'ouvre pas le circuit pour les
+    # autres. Ouvert, la passerelle répond 503 sans appeler le monolithe ; après
     # `cool_down_seconds`, `half_open_trials` appel(s) d'essai, et un succès le
     # referme. Redis indisponible : il laisse passer, avec un avertissement.
+    # Bornes du contrat : 1 à 100 % d'échecs, 1 à 3600 s de fenêtre et de
+    # refroidissement, au moins 1 appel, 1 à 10 appels d'essai ; actif, un
+    # disjoncteur hors bornes fait échouer le démarrage.
     breaker:
       enabled: true
       failure_rate_percent: 50
