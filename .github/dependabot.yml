@@ -8,6 +8,10 @@
 #     through Dependabot.
 #   - Actions are pinned to commits; Dependabot proposes the new commit and keeps
 #     the version comment in step.
+#   - No `docker` ecosystem, by decision: the container images are pinned by
+#     digest, and FrankenPHP, Composer, Redis and PostgreSQL take the framework
+#     skeleton's version and digest. They move by hand, with the skeleton and in
+#     every file at once (CONTRIBUTING.md), never one pull request per file.
 
 version: 2
 updates:

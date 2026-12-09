@@ -107,6 +107,9 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 - **Redis et PostgreSQL prennent les images du squelette du framework** (`redis:7-alpine` et
   `postgres:17-alpine`, à ses digests) : dans la pile, le laboratoire, le banc et la CI. Un test vérifie
   que chaque image tirée d'un registre est épinglée par digest, et qu'elle porte le même partout.
+- **Dependabot ne suit pas les images, par choix** : épinglées par digest sur celles du squelette du
+  framework, elles se mettent à jour à la main, dans tous les fichiers à la fois (`CONTRIBUTING.md`
+  décrit la marche à suivre). Un test vérifie que Dependabot ne suit que les actions et Composer.
 
 ---
 

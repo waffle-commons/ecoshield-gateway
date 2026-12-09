@@ -14,7 +14,7 @@ use PHPUnit\Framework\TestCase;
  * dans les composants du framework, et le scanner de secrets sur le condensat de
  * son image. Son jeton ne fait que lire le dépôt, et aucune extraction ne le
  * garde. Dependabot propose les montées de version des actions et des
- * dépendances Composer.
+ * dépendances Composer, jamais celles des images.
  */
 #[CoversNothing]
 final class ContinuousIntegrationTest extends TestCase
@@ -99,8 +99,14 @@ final class ContinuousIntegrationTest extends TestCase
         self::assertGreaterThan(0, $checkouts);
     }
 
+    /**
+     * Les images ne passent pas par Dependabot : épinglées par digest, elles
+     * suivent celles du squelette du framework et se mettent à jour à la main,
+     * dans tous les fichiers à la fois (CONTRIBUTING.md). Une demande de fusion
+     * par fichier laisserait deux images différentes sous le même nom.
+     */
     #[Test]
-    public function dependabot_watches_the_actions_and_the_composer_dependencies(): void
+    public function dependabot_watches_the_actions_and_composer_never_the_images(): void
     {
         $dependabot = yaml_parse_file(dirname(__DIR__, 2) . '/.github/dependabot.yml');
         self::assertIsArray($dependabot);
@@ -114,6 +120,7 @@ final class ContinuousIntegrationTest extends TestCase
             $ecosystems[] = $update['package-ecosystem'] ?? null;
         }
 
+        self::assertNotContains('docker', $ecosystems);
         self::assertSame(['composer', 'github-actions'], $ecosystems);
     }
 }

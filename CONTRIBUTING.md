@@ -104,6 +104,21 @@ ce n'est pas fait, l'image de production — qui installe depuis `composer.lock`
 sur la nouvelle version : le laboratoire tourne alors avec la surcharge de développement
 (`-f docker-compose.dev.yml` en dernier).
 
+### Mettre à jour une image épinglée (mainteneurs)
+
+Chaque image est épinglée par digest : une étiquette bouge, un digest non. FrankenPHP et Composer
+(`docker/Dockerfile`, et Composer aussi dans `bench/legacy-symfony/bootstrap.sh`), Redis et
+PostgreSQL (les fichiers compose et la CI) prennent la version et le digest du squelette du framework.
+Dependabot ne suit donc pas les images, par choix : une montée se fait à la main, avec le squelette,
+et dans tous les fichiers à la fois.
+
+1. Relever l'étiquette et le digest dans le squelette (`docker/Dockerfile`, `docker-compose.yml`).
+2. Les reporter dans chaque fichier qui nomme l'image. Pour FrankenPHP, la version et le digest
+   changent ensemble : Docker résout `étiquette@digest` par le seul digest.
+3. Repasser les portes : un test vérifie que chaque image que tirent les fichiers compose et la CI
+   est épinglée, avec le même digest partout ; un autre, que l'image et l'amorçage du banc prennent le
+   même Composer.
+
 ---
 
 ## 📐 Conventions de code
