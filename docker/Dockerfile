@@ -111,9 +111,15 @@ RUN mkdir -p var/cache/shield var/log /config /data
 
 # Exécution sans privilèges. L'image de base accorde déjà
 # CAP_NET_BIND_SERVICE au binaire frankenphp, donc :80 reste liable.
+#
+# L'utilisateur d'exécution ne possède que ce qu'il écrit : var/ (le cache
+# fichier du Shield, la racine des envois, les journaux) et l'état de Caddy
+# (/config, /data). Le code (vendor/, src/, config/, public/) reste à root : lancée
+# sans le compose et sa racine en lecture seule, l'image ne laisse pas non plus un
+# worker réécrire ce qu'il exécute.
 RUN groupadd -g ${GID} ${USER} \
     && useradd -u ${UID} -g ${USER} -d /app -s /usr/sbin/nologin ${USER} \
-    && chown -R ${USER}:${USER} /app /config /data
+    && chown -R ${USER}:${USER} /app/var /config /data
 USER ${USER}
 
 CMD [ "frankenphp", "run", "--config", "/etc/caddy/Caddyfile" ]

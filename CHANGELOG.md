@@ -50,6 +50,10 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
   `/data` et `var/` restent inscriptibles (tmpfs), sans escalade de privilèges ni autre capacité que
   celle de lier le port 80. La surcouche de développement lève ce durcissement ; les surcouches de
   mesure le gardent.
+- **L'image ne donne à son utilisateur d'exécution que ce qu'il écrit** : `var/`, `/config` et `/data`.
+  Le code (`vendor/`, `src/`, `config/`, `public/`) reste à root : même dans un conteneur lancé sans le
+  compose, donc sans sa racine en lecture seule, cet utilisateur ne peut pas le réécrire. Un test le
+  vérifie.
 - **Le pool Redis de l'état partagé borne chaque lecture à une seconde** (RFC-023 §3.2) : sa fabrique
   redevient celle du squelette du framework.
 - **Le client amont garde le garde SSRF du framework**, actif par défaut depuis `0.1.0-beta8` : seul

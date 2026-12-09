@@ -15,7 +15,7 @@ use PHPUnit\Framework\TestCase;
  * n'utilise pas et qu'un client pourrait lire : le suivi de progression des
  * envois et la pile d'appels jointe au message d'une erreur fatale. Son Composer
  * est épinglé par version et par digest, le même que celui qui installe le
- * monolithe du banc.
+ * monolithe du banc. Son utilisateur d'exécution ne possède que ce qu'il écrit.
  */
 #[CoversNothing]
 final class ImageSettingsTest extends TestCase
@@ -58,6 +58,26 @@ final class ImageSettingsTest extends TestCase
             '/^COMPOSER_IMAGE=\'composer:' . preg_quote($version . $digest, '/') . '\'$/m',
             $bootstrap,
         );
+    }
+
+    /**
+     * L'utilisateur d'exécution ne possède que ce qu'il écrit : var/ et l'état de
+     * Caddy (/config, /data). Le code reste à root : hors du compose et de sa
+     * racine en lecture seule, un worker ne réécrit pas non plus ce qu'il exécute.
+     * Un `COPY --chown` compterait aussi.
+     */
+    #[Test]
+    public function the_runtime_user_owns_only_what_it_writes(): void
+    {
+        $dockerfile = file_get_contents(dirname(__DIR__, 2) . '/docker/Dockerfile');
+        self::assertIsString($dockerfile);
+
+        // Chaque ligne de commande qui change un propriétaire, commentaires exclus.
+        $matches = [];
+        self::assertNotFalse(preg_match_all('/^[^#\n]*\bchown\b.*$/m', $dockerfile, $matches));
+        $commands = array_map(trim(...), $matches[0] ?? []);
+
+        self::assertSame(['&& chown -R ${USER}:${USER} /app/var /config /data'], $commands);
     }
 
     /** Le premier groupe d'un motif qui doit apparaître dans le texte. */
