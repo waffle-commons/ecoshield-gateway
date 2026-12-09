@@ -8,7 +8,6 @@ use PDO;
 use RuntimeException;
 use Throwable;
 use Waffle\Commons\Contracts\Data\Connection\ConnectionInterface;
-use Waffle\Commons\Contracts\Data\Connection\ConnectionKind;
 use Waffle\Commons\Contracts\Data\Connection\PdoConnectionInterface;
 use Waffle\Commons\Contracts\Data\Connection\RelationalConnectionPoolInterface;
 use Waffle\Commons\Data\Exception\DatabaseException;
@@ -96,6 +95,10 @@ final class StubConnectionPool implements RelationalConnectionPoolInterface
 
     #[\Override]
     public function endRequestScope(): void {}
+
+    /** Rien à vider entre deux requêtes : la doublure ne garde ni bail ni compteur (D-087). */
+    #[\Override]
+    public function reset(): void {}
 }
 
 /**
@@ -115,20 +118,8 @@ final readonly class StubPdoConnection implements PdoConnectionInterface
     }
 
     #[\Override]
-    public function kind(): ConnectionKind
-    {
-        return ConnectionKind::Pdo;
-    }
-
-    #[\Override]
     public function isAlive(): bool
     {
         return true;
-    }
-
-    #[\Override]
-    public function id(): int
-    {
-        return 1;
     }
 }
