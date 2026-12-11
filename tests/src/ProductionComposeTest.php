@@ -67,6 +67,27 @@ final class ProductionComposeTest extends TestCase
         self::assertSame(['!override' => ['./:/app']], $gateway['volumes'] ?? null);
     }
 
+    /**
+     * D1 (a) : la surcharge de l'export lance une image déjà construite depuis
+     * l'export, sans la reconstruire ni la tirer d'un registre, et ne touche à rien
+     * d'autre : le durcissement de la base reste entier.
+     */
+    #[Test]
+    public function the_export_overlay_runs_a_prebuilt_image_and_keeps_the_hardening(): void
+    {
+        $gateway = ComposeFiles::gateway('docker-compose.export.yml');
+
+        self::assertSame(['image', 'pull_policy', 'build'], array_keys($gateway));
+        self::assertSame(
+            '${GATEWAY_IMAGE:?set GATEWAY_IMAGE to the image built from the export (CONTRIBUTING.md)}',
+            $gateway['image'] ?? null,
+        );
+        self::assertSame('never', $gateway['pull_policy'] ?? null);
+        $build = $gateway['build'] ?? null;
+        self::assertIsArray($build);
+        self::assertArrayHasKey('!reset', $build);
+    }
+
     #[Test]
     public function the_measurement_overlays_keep_the_hardening(): void
     {

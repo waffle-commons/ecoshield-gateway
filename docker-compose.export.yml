@@ -1,0 +1,15 @@
+# Surcharge D1 (a) : la pile sur l'image de production construite depuis un export
+# propre du monorepo, quand le framework n'est pas encore publié (CONTRIBUTING.md,
+# « L'image de production sur un framework non publié »).
+#
+# L'image se construit hors de Compose, depuis l'export de la passerelle et jamais
+# depuis l'arbre de travail : cette surcharge ne la reconstruit donc pas, et ne la
+# tire d'aucun registre. Elle se place en DERNIER, après une surcharge de mesure :
+#
+#   GATEWAY_IMAGE=ecoshield-gateway:prod-export docker compose \
+#     -f docker-compose.yml -f docker-compose.perf.yml -f docker-compose.export.yml up -d
+services:
+  gateway:
+    image: '${GATEWAY_IMAGE:?set GATEWAY_IMAGE to the image built from the export (CONTRIBUTING.md)}'
+    pull_policy: never
+    build: !reset null

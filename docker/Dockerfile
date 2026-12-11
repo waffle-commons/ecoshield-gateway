@@ -20,6 +20,11 @@ ARG FRANKEN_DIGEST='@sha256:16459935c294791b28d6895cc4b155b99c0bdbb61c7cacc63ac9
 # épinglages restent identiques.
 ARG COMPOSER_VERSION='2.11.2'
 ARG COMPOSER_DIGEST='@sha256:919efe8e62179c71dfd31fad035fd671fe7454211c6b2aa30a10af0ab4acedba'
+# L'étage qui fournit vendor/ et le code à l'image de production. `builder` installe le
+# framework publié, depuis composer.lock : c'est le défaut, celui du compose. `builder-export`
+# (D1 a) l'installe depuis un export propre du monorepo, entre deux publications du
+# framework : CONTRIBUTING.md, « L'image de production sur un framework non publié ».
+ARG APP_BUILDER='builder'
 
 FROM composer:${COMPOSER_VERSION}${COMPOSER_DIGEST} AS composer-bin
 
@@ -88,6 +93,45 @@ COPY . .
 RUN composer dump-autoload --optimize --classmap-authoritative --no-dev
 
 # -----------------------------------------------------------------------------
+# D1 (a) : l'étage `builder`, avec le framework d'un export propre du monorepo au
+# lieu de Packagist.
+#
+# Entre deux publications, la passerelle tourne sur un framework que Packagist n'a
+# pas encore (bin/framework-local.sh en développement), alors qu'une mesure publiée
+# vient toujours d'une image de production. Celle-ci ne diffère de l'autre que par
+# la source des paquets waffle-commons : l'ensemble de commits qu'enregistre un
+# commit du monorepo, exporté par bench/scripts/clean-export.py et passé comme
+# contexte nommé `framework`. Comme bin/framework-local.sh, chaque paquet
+# waffle-commons du composer.json vient d'un dépôt « path » en copie (composer.json
+# et src/), et Composer ne met à jour qu'eux et leurs dépendances (la beta8 de
+# `cache` exige predis 3) : le reste suit composer.lock.
+FROM base AS builder-export
+
+ARG FRAMEWORK_VERSION='0.1.0-beta8'
+ENV COMPOSER=composer.local.json
+
+COPY --from=composer-bin /usr/bin/composer /usr/bin/composer
+COPY composer.json composer.lock ./
+RUN --mount=type=bind,from=framework,target=/export \
+    set -eu; \
+    php -r '$version = (string) getenv("FRAMEWORK_VERSION"); $composer = json_decode((string) file_get_contents("composer.json"), false, 512, JSON_THROW_ON_ERROR); $names = []; foreach (["require", "require-dev"] as $section) { foreach (array_keys(get_object_vars($composer->{$section} ?? new stdClass())) as $name) { if (str_starts_with($name, "waffle-commons/")) { $composer->{$section}->{$name} = "^" . $version; if ($section === "require") { $names[] = $name; } } } } $composer->repositories = [["type" => "path", "url" => "/framework/*", "options" => ["symlink" => false, "versions" => array_fill_keys($names, $version)]]]; file_put_contents("composer.local.json", json_encode($composer, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n"); foreach ($names as $name) { echo substr($name, strlen("waffle-commons/")), "\n"; }' > /tmp/framework-packages; \
+    while read -r package; do \
+        if [ ! -f "/export/${package}/composer.json" ]; then echo "paquet absent de l'export : ${package}" >&2; exit 1; fi; \
+        mkdir -p "/framework/${package}"; \
+        cp "/export/${package}/composer.json" "/framework/${package}/composer.json"; \
+        cp -R "/export/${package}/src" "/framework/${package}/src"; \
+    done < /tmp/framework-packages; \
+    cp composer.lock composer.local.lock; \
+    composer update 'waffle-commons/*' --with-all-dependencies --no-dev --no-scripts --prefer-dist --no-progress --no-interaction; \
+    if find vendor -type l | grep -q .; then echo "un lien symbolique reste dans vendor/" >&2; find vendor -type l >&2; exit 1; fi
+COPY . .
+RUN composer dump-autoload --optimize --classmap-authoritative --no-dev
+
+# -----------------------------------------------------------------------------
+# La source de vendor/ et du code de l'image de production : `builder` par défaut.
+FROM ${APP_BUILDER} AS app-build
+
+# -----------------------------------------------------------------------------
 FROM base AS prod
 
 ARG USER=ecoshield
@@ -102,10 +146,10 @@ ENV APP_ENV=prod \
 
 RUN mv "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"
 
-COPY --from=builder --link /app/vendor /app/vendor
-COPY --from=builder --link /app/src /app/src
-COPY --from=builder --link /app/config /app/config
-COPY --from=builder --link /app/public /app/public
+COPY --from=app-build --link /app/vendor /app/vendor
+COPY --from=app-build --link /app/src /app/src
+COPY --from=app-build --link /app/config /app/config
+COPY --from=app-build --link /app/public /app/public
 
 RUN mkdir -p var/cache/shield var/log /config /data
 

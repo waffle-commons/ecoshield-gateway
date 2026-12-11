@@ -80,6 +80,29 @@ final class ImageSettingsTest extends TestCase
         self::assertSame(['&& chown -R ${USER}:${USER} /app/var /config /data'], $commands);
     }
 
+    /**
+     * D1 (a) : l'image de production ne prend le framework d'un export qu'à la
+     * demande (`--build-arg APP_BUILDER=builder-export`). Par défaut, celui du
+     * compose, elle installe le framework publié depuis composer.lock, et son
+     * étage final ne copie que depuis l'étage que désigne `APP_BUILDER`.
+     */
+    #[Test]
+    public function the_production_image_installs_the_published_framework_by_default(): void
+    {
+        $dockerfile = file_get_contents(dirname(__DIR__, 2) . '/docker/Dockerfile');
+        self::assertIsString($dockerfile);
+
+        self::assertSame('builder', self::capture("/^ARG APP_BUILDER='([a-z-]+)'$/m", $dockerfile));
+        self::assertMatchesRegularExpression('/^FROM \$\{APP_BUILDER\} AS app-build$/m', $dockerfile);
+        self::assertStringContainsString('RUN --mount=type=bind,from=framework,target=/export', $dockerfile);
+
+        $prod = strstr($dockerfile, "\nFROM base AS prod\n");
+        self::assertIsString($prod);
+        $sources = [];
+        self::assertNotFalse(preg_match_all('/^COPY --from=(\S+)/m', $prod, $sources));
+        self::assertSame(['app-build'], array_values(array_unique($sources[1] ?? [])));
+    }
+
     /** Le premier groupe d'un motif qui doit apparaître dans le texte. */
     private static function capture(string $pattern, string $subject): string
     {
