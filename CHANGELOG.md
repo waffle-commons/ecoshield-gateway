@@ -116,6 +116,14 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
   d'essai. Une valeur hors bornes fait échouer le démarrage, pour le disjoncteur quand il est actif ;
   les valeurs livrées y tiennent, et `config/app.yaml` rappelle les bornes.
 
+### Vérifié
+
+- **Les groupes de circuits du framework, à l'essai** (`CircuitBreakerClient::withCircuitGroup()`) : un
+  test compose la pile de la passerelle, ses politiques et son stockage Redis, avec un groupe par préfixe
+  de chemin, et la fait traverser par le proxy contre un vrai Redis. Les échecs d'un groupe n'ouvrent que
+  son circuit : ses requêtes répondent 503 sans appeler le monolithe, les autres routes passent toujours.
+  La passerelle garde un circuit par origine : c'est un essai, pas un changement de comportement.
+
 ---
 
 ## [0.2.0] — 2026-11
