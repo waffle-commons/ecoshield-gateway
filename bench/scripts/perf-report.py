@@ -274,7 +274,11 @@ def main(directory: str) -> int:
         print(f"| Système | {host.get('os')} (macOS {host.get('product_version')}) |")
         print(f"| Docker | {docker.get('server_version')} · VM {docker.get('vm_cpus')} vCPU / {int(docker.get('vm_memory_bytes', 0)) / 1024**3:.1f} Gio |")
         print(f"| Générateur | {env.get('k6', '').splitlines()[0] if env.get('k6') else '—'}, **natif sur l'hôte** |")
-        print(f"| FrankenPHP | {fp.get('num_threads')} threads · **{workers} workers** résidents |")
+        pool = env.get("frankenphp_threads") or {}
+        if pool:
+            print(f"| FrankenPHP | {pool.get('total')} threads PHP · **{pool.get('workers')} workers** résidents + {pool.get('regular')} ordinaires, relevés sur le pool qui tourne |")
+        else:
+            print(f"| FrankenPHP | {fp.get('num_threads')} threads · **{workers} workers** résidents (configuration déclarée) |")
         gw = env.get("containers", {}).get("ecoshield-gateway", {})
         nano = gw.get("nano_cpus") or 0
         print(f"| Passerelle | bornée à {nano / 1e9:.1f} vCPU · {int(gw.get('memory_bytes') or 0) / 1024**3:.1f} Gio |")

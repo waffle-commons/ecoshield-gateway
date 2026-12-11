@@ -147,6 +147,16 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
   du compose, au-dessus, se répartit en trois classes (le durcissement, la publication, les images
   épinglées) autour d'une lecture commune des fichiers compose.
 
+### Corrigé
+
+- **Le banc de mesure tourne de nouveau sur 4 threads PHP, 2 workers et 2 ordinaires** (GW-15) : depuis
+  FrankenPHP 1.13, `num_threads` (`PHP_NUM_THREADS`) ne compte plus les workers, qui s'y ajoutent. La valeur 4
+  de la campagne publiée (« 4 threads / 2 workers », vérifiée sur 1.12.2) faisait donc tourner 6 threads :
+  `docker-compose.perf.yml` passe à 2. Le harnais relève désormais le pool qui tourne (`/frankenphp/threads` de
+  l'API d'admin) et non la configuration déclarée, au relevé préalable comme dans `perf-environment.json` et le
+  rapport. La production (16 workers et les 4 threads ordinaires du défaut, soit 20 threads) ne change pas ; un
+  test fige les deux piles.
+
 ### Vérifié
 
 - **Les groupes de circuits du framework, à l'essai** (`CircuitBreakerClient::withCircuitGroup()`) : un
@@ -158,6 +168,9 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
   `8ec4f44` et la passerelle `4419c48`, Composer installe les quinze paquets `waffle-commons` en `0.1.0-beta8`
   et predis 3.8.0, comme l'arbre local qu'ont vérifié les tests ; l'image ne contient aucun chemin interdit
   (`clean-export.py check-image`, 14 590 entrées), et la pile de production répond sur sa sonde de santé.
+- **Le pool de threads, relevé par l'API d'admin de Caddy** (2026-12-11, FrankenPHP 1.13.6, l'image de
+  l'export) : la production tourne sur 20 threads (16 workers, 4 ordinaires) ; le banc de mesure sur 6 avant la
+  correction, sur 4 après (2 workers, 2 ordinaires).
 
 ---
 

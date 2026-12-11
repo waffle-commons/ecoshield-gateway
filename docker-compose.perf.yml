@@ -40,13 +40,13 @@ services:
       # lecture comparée doit rester la même requête des deux côtés). Rien d'autre.
       APP_ENV: 'bench'
       WORKER_COUNT: '2'
-      # 2 workers résidents + 2 threads libres. Le pool doit rester strictement
-      # plus grand que le nombre de workers (FrankenPHP refuse l'égalité), et
-      # ces 2 threads de marge servent les requêtes non-worker : sans eux, un
-      # fichier statique ou la reprise après crash d'un worker attendrait qu'un
-      # worker se libère. C'est aussi la valeur que FrankenPHP aurait choisie
-      # seul ici — on la fige pour qu'elle ne suive plus la machine.
-      PHP_NUM_THREADS: '4'
+      # 2 workers résidents + 2 threads ordinaires : 4 threads PHP, la capacité
+      # de la campagne publiée (« 4 threads / 2 workers », vérifiée sur
+      # FrankenPHP 1.12.2). Depuis 1.13, `PHP_NUM_THREADS` ne compte plus les
+      # workers, qui s'y ajoutent : la valeur 4 de cette campagne ferait tourner
+      # 6 threads (mesuré sur 1.13.6 par l'API d'admin de Caddy). Figée pour ne
+      # plus suivre la machine ; le harnais relève le pool qui tourne.
+      PHP_NUM_THREADS: '2'
       # LE réglage qui décide si le soak veut dire quelque chose.
       #
       # Le défaut (2000) recycle le worker toutes les 2000 requêtes. À 300 req/s

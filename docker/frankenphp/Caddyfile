@@ -16,11 +16,12 @@
 		# ne seraient plus comparables. Un banc déclare la capacité des deux
 		# camps — c'est la même discipline que `pm.static` côté PHP-FPM.
 		#
-		# La valeur DOIT rester strictement supérieure au nombre de workers :
-		# les workers occupent des threads du pool à demeure, et un pool
-		# exactement égal ne laisserait aucun thread aux requêtes non-worker
-		# (les fichiers statiques, et la reprise en cas de crash d'un worker).
-		# FrankenPHP refuse d'ailleurs de démarrer dans ce cas.
+		# Depuis FrankenPHP 1.13, `num_threads` compte les threads ORDINAIRES, ceux
+		# des requêtes PHP qui ne vont pas à un worker, et les workers s'y ajoutent.
+		# Mesuré par l'API d'admin (`/frankenphp/threads`) sur 1.13.6 : 16 workers et
+		# le défaut de 4 font 20 threads, 2 workers et 2 en font 4. Jusqu'à 1.12, le
+		# pool comptait les workers et devait les dépasser. Le harnais relève donc le
+		# pool qui tourne, jamais ces variables (bench/scripts/perf-run.sh).
 		num_threads {$PHP_NUM_THREADS:4}
 
 		worker {

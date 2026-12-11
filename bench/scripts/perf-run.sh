@@ -136,11 +136,13 @@ preflight() {
     || { echo 'sonde mémoire fermée : lancer la pile avec docker-compose.perf.yml' >&2; exit 1; }
   echo '  sonde mémoire ouverte'
 
-  # La capacité déclarée du sujet, relevée et non supposée.
-  local cfg
-  cfg="$(docker exec "$GATEWAY_CT" sh -c 'curl -fsS http://localhost:2019/config/' 2>/dev/null \
-    | python3 -c 'import json,sys; f=json.load(sys.stdin)["apps"]["frankenphp"]; print(f"{f[\"num_threads\"]} threads / {f[\"workers\"][0][\"num\"]} workers")' 2>/dev/null || echo 'inconnue')"
-  echo "  FrankenPHP    ${cfg}"
+  # La capacité du sujet, relevée sur le pool qui tourne et non supposée : depuis
+  # FrankenPHP 1.13, `num_threads` ne compte plus les workers, si bien que la
+  # configuration (`/config/`) ne dit plus combien de threads tournent.
+  local pool
+  pool="$(docker exec "$GATEWAY_CT" sh -c 'curl -fsS http://localhost:2019/frankenphp/threads' 2>/dev/null \
+    | python3 -c 'import json,sys; s=json.load(sys.stdin)["ThreadDebugStates"]; w=sum(1 for t in s if t.get("Name","").startswith("Worker")); print(f"{len(s)} threads PHP : {w} workers + {len(s)-w} ordinaires")' 2>/dev/null || echo 'inconnue')"
+  echo "  FrankenPHP    ${pool}"
 }
 
 environment_snapshot() {
@@ -194,6 +196,16 @@ try:
     env['frankenphp'] = json.loads(fp)['apps']['frankenphp']
 except Exception:
     env['frankenphp'] = {}
+
+# Le pool qui tourne, compté par l'API d'admin : depuis FrankenPHP 1.13, la
+# configuration ci-dessus (`num_threads`) ne compte plus les workers.
+th = sh("docker exec ecoshield-gateway sh -c 'curl -fsS http://localhost:2019/frankenphp/threads'")
+try:
+    states = json.loads(th)['ThreadDebugStates']
+    pool_workers = sum(1 for state in states if state.get('Name', '').startswith('Worker'))
+    env['frankenphp_threads'] = {'total': len(states), 'workers': pool_workers, 'regular': len(states) - pool_workers}
+except Exception:
+    env['frankenphp_threads'] = {}
 
 env['gateway_env'] = {
     k: sh(f"docker exec ecoshield-gateway sh -c 'printenv {k}'")
