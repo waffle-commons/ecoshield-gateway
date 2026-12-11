@@ -133,6 +133,9 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
   `budget_ms`) ; 1 à 100 % d'échecs, 1 à 3600 s de fenêtre et de refroidissement, 1 à 10 appels
   d'essai. Une valeur hors bornes fait échouer le démarrage, pour le disjoncteur quand il est actif ;
   les valeurs livrées y tiennent, et `config/app.yaml` rappelle les bornes.
+- **La porte Mago applique la règle Kan-defect**, à son seuil par défaut : le code la tenait déjà ; le test
+  du compose, au-dessus, se répartit en trois classes (le durcissement, la publication, les images
+  épinglées) autour d'une lecture commune des fichiers compose.
 
 ### Vérifié
 

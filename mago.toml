@@ -101,12 +101,15 @@ assert-description = { enabled = false }
 tagged-todo = { enabled = false }
 cyclomatic-complexity = { enabled = true, threshold = 50 }
 too-many-methods = { enabled = false }
-kan-defect = { enabled = false }
 halstead = { enabled = false }
 prefer-arrow-function = { enabled = false }
 no-redundant-nullsafe = { enabled = false }
 excessive-parameter-list = { enabled = false }
 # <<< alpha6-opinionated-suppressions
+
+# GW-07 (décision du 2026-12-05) : la règle Kan-defect tourne dans la porte, à son
+# seuil par défaut, hors des suppressions générées ci-dessus.
+kan-defect = { enabled = true }
 
 [analyzer]
 # Zero-Baseline policy (Beta 0): no `baseline = ...` is permitted.
