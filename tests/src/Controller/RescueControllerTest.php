@@ -18,11 +18,16 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\RequestHandlerInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Throwable;
 use TypeError;
 use Waffle\Commons\Cache\Adapter\ArrayCache;
+use Waffle\Commons\Data\Exception\DatabaseException;
+use Waffle\Commons\ErrorHandler\Middleware\ErrorHandlerMiddleware;
+use Waffle\Commons\ErrorHandler\Renderer\JsonErrorRenderer;
 use Waffle\Commons\Http\Factory\RequestFactory;
 use Waffle\Commons\Http\Factory\ResponseFactory;
 use Waffle\Commons\Http\Factory\ServerRequestFactory;
@@ -274,13 +279,79 @@ final class RescueControllerTest extends TestCase
 
         $response = $this->user(
             'abc-123',
-            new StubConnectionPool(failure: new PDOException('SQLSTATE[08006]: connection lost')),
+            new StubConnectionPool(failure: self::driverError('08006', 'server closed the connection unexpectedly')),
             logger: $logger,
         );
 
         self::assertSame(503, $response->getStatusCode());
         self::assertCount(1, $logger->warnings);
         self::assertStringNotContainsString('SQLSTATE', (string) $response->getBody());
+    }
+
+    /**
+     * Des requêtes que la base refuse (SQLSTATE de classe 42), telles que les
+     * pilotes les rapportent, ou déjà enveloppées par le pool.
+     *
+     * @return iterable<string, array{Throwable}>
+     */
+    public static function refusedQueries(): iterable
+    {
+        yield '42P01, la table absente (PostgreSQL)' => [self::driverError('42P01', 'relation "users" does not exist')];
+        yield '42703, la colonne absente (PostgreSQL)' => [self::driverError('42703', 'column "email" does not exist')];
+        yield '42000, la syntaxe (MySQL)' => [self::driverError('42000', 'You have an error in your SQL syntax')];
+        yield '42501, les droits, enveloppée par le pool' => [
+            new DatabaseException('permission denied for table users', '42501'),
+        ];
+    }
+
+    /**
+     * GW-13 : une requête refusée ne dit rien de la disponibilité de la base.
+     * Elle n'est pas déguisée en 503 : elle remonte, comme un bogue.
+     */
+    #[Test]
+    #[DataProvider('refusedQueries')]
+    public function a_refused_query_is_never_disguised_as_an_unavailable_database(Throwable $refused): void
+    {
+        $this->expectExceptionObject($refused);
+
+        $this->user('abc-123', new StubConnectionPool(failure: $refused));
+    }
+
+    /**
+     * Ce que le client en reçoit : le gestionnaire d'erreurs tel que la passerelle
+     * l'assemble (AppKernelFactory), hors debug. Un 500 qui ne nomme ni la base ni
+     * la requête.
+     */
+    #[Test]
+    #[DataProvider('refusedQueries')]
+    public function the_gateway_answers_a_refused_query_with_a_500_that_names_nothing(Throwable $refused): void
+    {
+        $failing = new readonly class($refused) implements RequestHandlerInterface {
+            public function __construct(
+                private Throwable $failure,
+            ) {}
+
+            #[\Override]
+            public function handle(ServerRequestInterface $request): ResponseInterface
+            {
+                throw $this->failure;
+            }
+        };
+        $handler = new ErrorHandlerMiddleware(
+            renderer: new JsonErrorRenderer(new ResponseFactory(), false),
+            logger: new NullLogger(),
+        );
+
+        $response = $handler->process(
+            new ServerRequestFactory()->createServerRequest('GET', 'http://localhost/api/users/abc-123'),
+            $failing,
+        );
+
+        self::assertSame(500, $response->getStatusCode());
+        /** @var array{status: int, detail: string} $problem */
+        $problem = json_decode((string) $response->getBody(), associative: true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame(500, $problem['status']);
+        self::assertSame('Internal Server Error', $problem['detail']);
     }
 
     /**
@@ -411,5 +482,14 @@ final class RescueControllerTest extends TestCase
         self::assertGreaterThanOrEqual($payload['heap_bytes'], $payload['heap_real_bytes']);
         self::assertGreaterThanOrEqual($payload['heap_bytes'], $payload['peak_bytes']);
         self::assertGreaterThanOrEqual($payload['peak_bytes'], $payload['peak_real_bytes']);
+    }
+
+    /** Une erreur du pilote telle que PDO la lève : le SQLSTATE dans `errorInfo`. */
+    private static function driverError(string $sqlState, string $message): PDOException
+    {
+        $error = new PDOException('SQLSTATE[' . $sqlState . ']: ' . $message);
+        $error->errorInfo = [$sqlState, 7, $message];
+
+        return $error;
     }
 }

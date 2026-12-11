@@ -94,6 +94,15 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 - **La route reprise `/api/users/{id}` ne répond 503 que pour une base indisponible** (l'exception de
   contrat du composant data, ou une erreur du pilote PDO), et le consigne en avertissement dans le
   journal, que le conteneur lui fournit désormais. Toute autre erreur remonte au gestionnaire d'erreurs.
+- **Une requête que la base refuse répond 500, plus 503** : un SQLSTATE de classe 42 (la syntaxe, une table
+  ou une colonne absente, les droits ; 42P01 compris) est un défaut du déploiement, pas une base
+  indisponible. Il remonte au gestionnaire d'erreurs, qui le journalise avec sa trace et ne rend au client
+  que le titre du statut.
+- **Un DSN Redis qui porte un chemin, une query ou un fragment est refusé au démarrage** : rien de tout cela
+  n'était lu, et un `redis://redis:6379/2` servait en silence la base 0. Une barre finale seule reste
+  acceptée, et le message ne reprend jamais le DSN.
+- **La taille du pool PDO n'est passée que réglée** (`DB_POOL_SIZE`) : absente ou fautive, le pool garde son
+  propre défaut, que la passerelle ne recopie plus.
 - **Le Shield se répartit autour de `ResponseCache`** : `CachePolicy` (ce qui se mutualise), `CacheKey`
   (ce que la clé distingue), `CachedEntry` (la forme d'une entrée, seule vérification d'une valeur
   relue) et `CacheVerdict` (l'en-tête `X-EcoShield-Cache`). `store()` porte `#[\NoDiscard]` : son

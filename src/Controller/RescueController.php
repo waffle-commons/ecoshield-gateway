@@ -18,6 +18,7 @@ use Waffle\Commons\Contracts\Data\Exception\DatabaseExceptionInterface;
 use Waffle\Commons\Contracts\Routing\Attribute\Route;
 use Waffle\Commons\Contracts\Routing\Constant as Routing;
 use Waffle\Commons\Contracts\Security\Attribute\PublicAccess;
+use Waffle\Commons\Data\Exception\DatabaseException;
 use Waffle\Core\BaseController;
 use Waffle\Exception\RenderingException;
 
@@ -134,6 +135,8 @@ final class RescueController extends BaseController
      *
      * @throws RenderingException
      * @throws GatewayException Fermée, quand la requête ne peut pas être relayée.
+     * @throws DatabaseExceptionInterface|PDOException Quand la base refuse la requête (SQLSTATE de
+     *         classe 42) : un défaut du déploiement, qu'ErrorHandlerMiddleware rend en 500.
      */
     #[Route(path: 'api/users/{id}', methods: [Routing::METHOD_GET], name: 'user')]
     #[PublicAccess]
@@ -175,7 +178,15 @@ final class RescueController extends BaseController
                 }
             }
         } catch (DatabaseExceptionInterface|PDOException $unavailable) {
-            // Aucune base configurée, injoignable, ou une erreur du pilote. 503
+            // GW-13 : une requête que la base refuse (SQLSTATE de classe 42 : la
+            // syntaxe, une table ou une colonne absente, les droits) ne dit rien
+            // de sa disponibilité. C'est un défaut du déploiement : il remonte à
+            // ErrorHandlerMiddleware, rendu en 500 et journalisé avec sa trace.
+            if (self::isRefusedQuery($unavailable)) {
+                throw $unavailable;
+            }
+
+            // Aucune base configurée, injoignable, ou une autre erreur du pilote. 503
             // plutôt qu'une trace : la passerelle reste parfaitement capable de
             // proxyfier et de servir son cache, et seule CETTE route est privée de
             // sa source. C'est ce qui permet à la démonstration par défaut de
@@ -198,6 +209,20 @@ final class RescueController extends BaseController
         ]);
 
         return $shielded ? $shield->store($request, $response) : $response;
+    }
+
+    /**
+     * Une requête que la base refuse : un SQLSTATE de classe 42 (« syntax error or
+     * access rule violation »), 42P01 — la table absente — compris. Le pool le porte
+     * déjà ; d'une exception du pilote, DatabaseException le lit dans `errorInfo`.
+     */
+    private static function isRefusedQuery(DatabaseExceptionInterface|PDOException $failure): bool
+    {
+        $sqlState = $failure instanceof DatabaseExceptionInterface
+            ? $failure->getSqlState()
+            : DatabaseException::fromThrowable($failure)->getSqlState();
+
+        return $sqlState !== null && str_starts_with($sqlState, '42');
     }
 
     /**

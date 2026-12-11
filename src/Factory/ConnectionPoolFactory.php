@@ -34,9 +34,6 @@ use Waffle\Commons\Data\Connection\PDOConnectionPool;
  */
 final class ConnectionPoolFactory
 {
-    /** Plafond par défaut, aligné sur celui de PDOConnectionPool. */
-    private const int DEFAULT_POOL_SIZE = 8;
-
     /** Fenêtre de fraîcheur par défaut de la sonde, en millisecondes (squelette : 500). */
     private const int DEFAULT_PING_FRESHNESS_MS = 500;
 
@@ -54,21 +51,34 @@ final class ConnectionPoolFactory
         // Fabrique sans état, rejouée par le pool à chaque ouverture. Elle n'est
         // PAS appelée ici : tant que personne n'emprunte de connexion, aucune
         // socket n'est ouverte et une configuration absente reste sans effet.
-        return new PDOConnectionPool(factory: static fn(): PDO => new PDO($dsn, $username, $password, [
+        $factory = static fn(): PDO => new PDO($dsn, $username, $password, [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-        ]), maxConnections: self::resolvePoolSize($config), pingQuery: 'SELECT 1', pingFreshnessMs: self::resolvePingFreshness($config));
+        ]);
+        $freshness = self::resolvePingFreshness($config);
+        $size = self::resolvePoolSize($config);
+
+        // GW-13 : la taille n'est passée que réglée. Sinon, le pool garde son propre
+        // défaut, dont il reste le seul propriétaire.
+        return $size === null
+            ? new PDOConnectionPool(factory: $factory, pingQuery: 'SELECT 1', pingFreshnessMs: $freshness)
+            : new PDOConnectionPool(
+                factory: $factory,
+                maxConnections: $size,
+                pingQuery: 'SELECT 1',
+                pingFreshnessMs: $freshness,
+            );
     }
 
     /**
-     * Taille du pool, par worker.
+     * Taille du pool, par worker, quand `waffle.database.pool_size` la règle.
      *
-     * `%env(...)%` rend une CHAÎNE : absente, vide ou non entière, on retombe sur
-     * le défaut plutôt que de propager un zéro qui bloquerait le pool au premier
-     * emprunt.
+     * `%env(...)%` rend une CHAÎNE : absente, vide, non entière ou sous 1, la taille
+     * n'est pas réglée (null) et le pool garde son propre défaut, plutôt que de
+     * recevoir un zéro qui le bloquerait au premier emprunt.
      */
-    public static function resolvePoolSize(ConfigInterface $config): int
+    public static function resolvePoolSize(ConfigInterface $config): ?int
     {
-        return self::resolveInt($config, 'waffle.database.pool_size', 1, self::DEFAULT_POOL_SIZE);
+        return self::resolveInt($config, 'waffle.database.pool_size', 1);
     }
 
     /**
@@ -80,23 +90,23 @@ final class ConnectionPoolFactory
      */
     public static function resolvePingFreshness(ConfigInterface $config): int
     {
-        return self::resolveInt($config, 'waffle.database.ping_freshness_ms', 0, self::DEFAULT_PING_FRESHNESS_MS);
+        return self::resolveInt($config, 'waffle.database.ping_freshness_ms', 0) ?? self::DEFAULT_PING_FRESHNESS_MS;
     }
 
     /**
      * Un entier de configuration interpolé depuis l'environnement, donc une
-     * chaîne. Absent, vide, non entier ou sous le minimum : le défaut — une
-     * valeur fautive n'empêche jamais le boot.
+     * chaîne. Absent, vide, non entier ou sous le minimum : null, que l'appelant
+     * remplace par son défaut — une valeur fautive n'empêche jamais le boot.
      */
-    private static function resolveInt(ConfigInterface $config, string $key, int $minimum, int $default): int
+    private static function resolveInt(ConfigInterface $config, string $key, int $minimum): ?int
     {
         $raw = $config->getString($key);
         if ($raw === null || $raw === '') {
-            return $default;
+            return null;
         }
 
         $value = filter_var($raw, FILTER_VALIDATE_INT);
 
-        return is_int($value) && $value >= $minimum ? $value : $default;
+        return is_int($value) && $value >= $minimum ? $value : null;
     }
 }

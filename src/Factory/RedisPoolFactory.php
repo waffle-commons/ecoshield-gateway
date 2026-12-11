@@ -14,7 +14,8 @@ use Waffle\Commons\Data\Connection\RedisConnectionPool;
  *
  * Le Shield, lui, passe par le cache PSR-16 (`waffle.cache.*`, Predis), hors de
  * ce pool : deux usages de Redis, deux clients (RFC-024 §5.1). Même fabrique que
- * celle du squelette du framework, à la virgule près.
+ * celle du squelette du framework, avec un refus de plus : un DSN qui porte un
+ * chemin, une query ou un fragment (GW-13).
  */
 final class RedisPoolFactory
 {
@@ -43,14 +44,19 @@ final class RedisPoolFactory
      * d'hôte sont vérifiés. Un utilisateur ACL part avec son mot de passe
      * (`AUTH utilisateur mot-de-passe`) ; tout autre schéma est refusé.
      *
+     * Rien du DSN n'est ignoré en silence : un chemin (l'index de base `/2` que lisent
+     * d'autres clients), une query ou un fragment ne sont pas lus, et un DSN qui en
+     * porte est refusé plutôt que servi sur la base 0.
+     *
      * Paresseux comme le pool PDO : aucune connexion n'est ouverte avant le
      * premier emprunt, et la sonde `PING` écarte une connexion morte avant de la
      * prêter à nouveau. La connexion s'ouvre en une seconde au plus, et chaque
      * lecture attend au plus {@see self::READ_TIMEOUT}.
      *
-     * @throws InvalidArgumentException Si le DSN est illisible ou que son schéma n'est pas
-     *                                  accepté (son contenu n'est pas repris dans le message :
-     *                                  il peut porter un mot de passe).
+     * @throws InvalidArgumentException Si le DSN est illisible, que son schéma n'est pas
+     *                                  accepté ou qu'il porte un chemin, une query ou un fragment
+     *                                  (son contenu n'est pas repris dans le message : il peut
+     *                                  porter un mot de passe).
      */
     public static function create(#[\SensitiveParameter] string $dsn): RedisConnectionPool
     {
@@ -62,6 +68,16 @@ final class RedisPoolFactory
         $scheme = mb_strtolower($parts['scheme'] ?? '');
         if (!array_key_exists($scheme, self::SCHEMES)) {
             throw new InvalidArgumentException('The Redis DSN scheme must be redis://, rediss:// or tls://.');
+        }
+
+        if (
+            ($parts['path'] ?? '/') !== '/'
+            || array_key_exists('query', $parts)
+            || array_key_exists('fragment', $parts)
+        ) {
+            throw new InvalidArgumentException(
+                'The Redis DSN must not carry a path, a query or a fragment: none is read, and the database is always 0.',
+            );
         }
 
         $host = $parts['host'] ?? '127.0.0.1';

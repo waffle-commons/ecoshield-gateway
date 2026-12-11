@@ -47,29 +47,34 @@ final class ConnectionPoolFactoryTest extends TestCase
         self::assertInstanceOf(PDOConnectionPool::class, ConnectionPoolFactory::create(new StubConfig()));
     }
 
+    /**
+     * GW-13 : une taille absente ou fautive n'est pas réglée. Le pool garde alors
+     * son propre défaut, dont il est le seul propriétaire : la passerelle ne le
+     * recopie plus.
+     */
     #[Test]
-    public function the_pool_size_falls_back_rather_than_propagating_a_bad_value(): void
+    public function an_unset_or_bad_pool_size_leaves_the_pool_its_own_default(): void
     {
         // `%env(...)%` rend une CHAÎNE, et une valeur absurde ne doit pas se
         // propager : un pool de taille 0 bloquerait au premier emprunt, très loin
         // de la faute de configuration qui l'a causé.
         foreach (['', 'zéro', '0', '-4'] as $bad) {
-            self::assertSame(
-                8,
+            self::assertNull(
                 ConnectionPoolFactory::resolvePoolSize(new StubConfig(['waffle.database.pool_size' => $bad])),
-                sprintf('la valeur "%s" doit retomber sur le défaut', $bad),
+                sprintf('la valeur "%s" ne doit pas régler la taille', $bad),
             );
         }
 
-        self::assertSame(8, ConnectionPoolFactory::resolvePoolSize(new StubConfig()));
+        self::assertNull(ConnectionPoolFactory::resolvePoolSize(new StubConfig()));
     }
 
     #[Test]
     public function a_valid_pool_size_is_honoured(): void
     {
-        self::assertSame(4, ConnectionPoolFactory::resolvePoolSize(new StubConfig([
-            'waffle.database.pool_size' => '4',
-        ])));
+        $config = new StubConfig(['waffle.database.pool_size' => '4']);
+
+        self::assertSame(4, ConnectionPoolFactory::resolvePoolSize($config));
+        self::assertInstanceOf(PDOConnectionPool::class, ConnectionPoolFactory::create($config));
     }
 
     #[Test]
