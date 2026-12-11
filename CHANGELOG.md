@@ -37,6 +37,12 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
   surcharge `docker-compose.export.yml` lance la pile sur elle. Les mesures de la `0.3.0` et l'endurance de la
   beta8 tournent ainsi sur une image de production avant la publication du framework. Commandes :
   `CONTRIBUTING.md`.
+- **La sonde Redis TLS du laboratoire** (GW-10) : `bench/scripts/redis-tls-probe.sh` démarre un Redis TLS
+  jetable (l'image épinglée du compose, des certificats valables un jour) et y connecte les deux clients Redis
+  de la passerelle depuis l'image de production, en six cas : le bon certificat, un mauvais nom, une CA
+  inconnue, une CA privée face au seul magasin de l'image, la même CA ajoutée par une image dérivée, et un
+  Redis en clair. `SECURITY.md` décrit le magasin de CA de l'image et les deux façons d'y faire connaître une
+  CA privée.
 
 ### Sécurité
 
@@ -171,6 +177,12 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 - **Le pool de threads, relevé par l'API d'admin de Caddy** (2026-12-11, FrankenPHP 1.13.6, l'image de
   l'export) : la production tourne sur 20 threads (16 workers, 4 ordinaires) ; le banc de mesure sur 6 avant la
   correction, sur 4 après (2 workers, 2 ordinaires).
+- **Redis en TLS, par la sonde du laboratoire** (2026-12-11, l'image de l'export) : 6 cas sur 6 conformes, pour
+  phpredis comme pour Predis. Le bon certificat et la CA ajoutée par une image dérivée passent ; un mauvais nom
+  (« subjectAltName did not match »), une CA inconnue et une CA privée face au seul magasin de l'image
+  (« certificate verify failed ») sont refusés, comme un Redis en clair, où la négociation TLS expire sans
+  repli en clair. Le magasin de l'image : `/etc/ssl/certs/ca-certificates.crt` (148 certificats, Debian
+  trixie, `ca-certificates` 20250419+deb13u1), `openssl.cafile` et `openssl.capath` non réglés.
 
 ---
 

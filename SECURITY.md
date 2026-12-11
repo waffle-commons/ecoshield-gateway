@@ -152,6 +152,39 @@ documenté : **pendant une panne de Redis, il n'y a plus de limitation de débit
 plutôt le trafic (503) ; il convient à des points d'entrée d'authentification, pas à une passerelle
 dont le rôle est de servir.
 
+### Redis en TLS : certificat et nom vérifiés
+
+Avec un `REDIS_DSN` en `rediss://` (ou `tls://`), les deux clients Redis de la passerelle, phpredis pour
+le limiteur et le disjoncteur, Predis pour le Shield, vérifient la chaîne du certificat et le nom
+d'hôte, et ne retombent jamais en clair. La CA ne passe pas par le DSN : le pool refuse un DSN qui porte
+une query, et les deux clients lisent la même variable.
+
+**Le magasin de CA est celui de l'image** : le paquet `ca-certificates` de Debian, soit
+`/etc/ssl/certs/ca-certificates.crt` et le dossier `/etc/ssl/certs`, qu'OpenSSL lit par défaut ; l'image
+ne règle ni `openssl.cafile` ni `openssl.capath`. Un Redis dont le certificat remonte à l'une de ces CA
+publiques est donc accepté tel quel ; un Redis signé par une CA privée est refusé tant que la passerelle
+ne la connaît pas. Deux façons de la lui faire connaître :
+
+- **une image dérivée**, qui ajoute la CA au magasin sans rien en retirer (la racine du conteneur est en
+  lecture seule : l'ajout se fait à la construction) :
+
+  ```dockerfile
+  FROM ecoshield-gateway:<version>
+  USER root
+  COPY ca-interne.crt /usr/local/share/ca-certificates/
+  RUN update-ca-certificates
+  USER ecoshield
+  ```
+
+- **`SSL_CERT_FILE`**, la variable d'OpenSSL qui nomme le fichier de CA par défaut, sur un fichier monté
+  en lecture seule. Elle **remplace** le fichier du magasin : celui qu'elle nomme doit donc porter aussi
+  les CA publiques dont le processus a besoin par ailleurs.
+
+La sonde du laboratoire, `bench/scripts/redis-tls-probe.sh`, le vérifie contre un vrai Redis TLS, avec
+les deux clients, dans l'image de production : le bon certificat passe, et la CA privée ajoutée par une
+image dérivée aussi ; un mauvais nom, une CA inconnue, une CA privée face au seul magasin de l'image et
+un Redis en clair sont refusés.
+
 ### Absence de fuite d'état entre requêtes
 
 Le mode worker garde les services en mémoire d'une requête à l'autre : un état résiduel devient une
@@ -203,6 +236,8 @@ limiteur protège le monolithe des rafales d'un client, pas l'infrastructure d'u
 Il garde des réponses mises en cache, dont celles de la route reprise `/api/users/{id}` (adresses
 électroniques comprises dans le laboratoire), et l'état du disjoncteur et du limiteur. Le traiter
 comme la base de données : réseau privé, jamais exposé. La pile livrée ne publie aucun port Redis.
+Un Redis hors du réseau de la passerelle, un service géré par exemple, se joint en `rediss://` (voir
+*Redis en TLS* plus haut).
 
 ### Aucun chiffrement de bout en bout imposé
 
@@ -221,6 +256,7 @@ réseau interne.
 | Tests | 85 tests, **99.50 %** de couverture des lignes ; ceux du pool, du disjoncteur et du limiteur contre un vrai Redis |
 | Sûreté en mode worker (`igor-php` 0.10.1) | **0 KO** sur 15 fichiers · 15 sans état · 0 avertissement |
 | Périmètre (k6 + socket brute) | **280/280** assertions, aucun désync (laboratoire, image de production de la `0.2.0`) |
+| Redis en TLS (`bench/scripts/redis-tls-probe.sh`) | **6 cas sur 6** conformes pour les deux clients (laboratoire, image de production sur la `0.1.0-beta8` non publiée, décembre 2026) |
 | Audit des dépendances (`composer audit`) | intégré à la CI |
 | Recherche de secrets (TruffleHog) | intégrée à la CI |
 | SBOM (CycloneDX) | produit à chaque exécution de CI |
