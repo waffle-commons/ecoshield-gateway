@@ -196,6 +196,11 @@ l'image de **production** : la première commande du README doit lancer ce qui e
 déployé, pas un mode développement dont les traces et les performances ne ressemblent à rien de
 livrable.
 
+Le compose de production publie la passerelle sur toutes les interfaces : c'est son rôle. Les
+surcharges de développement, du laboratoire, du banc et de mesure ne la publient que sur la boucle
+locale (`GATEWAY_BIND`, par défaut `127.0.0.1`) ; une machine de mesure que joint un générateur de
+charge la publie sur son interface privée (`GATEWAY_BIND=<adresse privée>`).
+
 ```bash
 curl localhost:8099/__ecoshield/health   # sonde : la PASSERELLE seule, pas l'amont
 curl localhost:8099/api/products/42      # route de démonstration : fermée par défaut, relayée au monolithe

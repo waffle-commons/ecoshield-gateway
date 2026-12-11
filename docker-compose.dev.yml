@@ -14,6 +14,12 @@
 #   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
 services:
   gateway:
+    # GW-03 : hors production, la passerelle n'est publiée que sur la boucle locale
+    # (`GATEWAY_BIND`, par défaut 127.0.0.1) ; une machine de mesure la publie sur son
+    # interface privée. `!override` remplace la publication de la base, sur toutes
+    # les interfaces, au lieu de s'y ajouter.
+    ports: !override
+      - '${GATEWAY_BIND:-127.0.0.1}:${GATEWAY_PORT:-8099}:80'
     # Nom d'image DISTINCT de celui de la pile par défaut.
     #
     # Sans lui, les deux surcharges construisent le même tag

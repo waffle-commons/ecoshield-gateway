@@ -22,6 +22,12 @@
 #   bench/scripts/perf-run.sh soak
 services:
   gateway:
+    # GW-03 : hors production, la passerelle n'est publiée que sur la boucle locale
+    # (`GATEWAY_BIND`, par défaut 127.0.0.1) ; une machine de mesure la publie sur son
+    # interface privée. `!override` remplace la publication de la base, sur toutes
+    # les interfaces, au lieu de s'y ajouter.
+    ports: !override
+      - '${GATEWAY_BIND:-127.0.0.1}:${GATEWAY_PORT:-8099}:80'
     # 2 workers sur 2 vCPU. Le point n'est pas d'atteindre un débit maximal mais
     # de tenir le débit visé (300 req/s) avec une capacité DÉCLARÉE et modeste :
     # une passerelle qui tient 300 req/s sur 2 cœurs dit quelque chose ; la même

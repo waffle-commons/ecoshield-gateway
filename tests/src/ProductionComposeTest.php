@@ -116,6 +116,32 @@ final class ProductionComposeTest extends TestCase
     }
 
     /**
+     * GW-03 : hors production, la passerelle elle-même n'est publiée que sur la
+     * boucle locale (`GATEWAY_BIND`). Chaque surcharge remplace la publication de la
+     * base : sans `!override`, Compose ajouterait la sienne à celle de la base, sur
+     * toutes les interfaces. Le compose de production ne change pas.
+     */
+    #[Test]
+    public function outside_production_the_gateway_is_published_on_loopback_only(): void
+    {
+        $overlays = [
+            'docker-compose.dev.yml',
+            'docker-compose.lab.yml',
+            'docker-compose.bench.yml',
+            'docker-compose.perf.yml',
+        ];
+        foreach ($overlays as $file) {
+            self::assertSame(
+                ['!override' => ['${GATEWAY_BIND:-127.0.0.1}:${GATEWAY_PORT:-8099}:80']],
+                self::gateway($file)['ports'] ?? null,
+                $file,
+            );
+        }
+
+        self::assertSame(['${GATEWAY_PORT:-8099}:80'], self::gateway('docker-compose.yml')['ports'] ?? null);
+    }
+
+    /**
      * Une image tirée d'un registre l'est par digest, et une même image porte le
      * même digest partout : dans chaque fichier compose comme dans la CI, qui lance
      * le Redis de la pile pour ses tests. Une montée qui oublierait un fichier ferait

@@ -74,6 +74,10 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
   clé distingue, sa durée de vie et son plafond de taille. Il énonce la limite acceptée : une réponse
   qui dépend d'un en-tête d'identité que le filtre ne reconnaît pas, ou de l'adresse du client, doit le
   déclarer (`Cache-Control: private` ou `no-store`, ou `Vary` sur cet en-tête).
+- **Hors production, la passerelle n'est publiée que sur la boucle locale** : les surcharges de
+  développement, du laboratoire, du banc et de mesure remplacent la publication de la base par
+  `${GATEWAY_BIND:-127.0.0.1}`, et une machine de mesure règle `GATEWAY_BIND` sur son interface privée.
+  Le compose de production ne change pas. Un test le vérifie.
 - **`public/index.php` refuse de servir la passerelle avec `APP_ENV=test`** : cet environnement est
   réservé à la suite de tests, qui assemble la passerelle sans ce fichier, et il accepte le debug et une
   liste d'hôtes de confiance vide. Le contrôleur frontal s'arrête avant d'assembler quoi que ce soit

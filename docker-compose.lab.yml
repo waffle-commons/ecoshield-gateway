@@ -20,6 +20,12 @@
 # Seule la passerelle publie un port, comme en production.
 services:
   gateway:
+    # GW-03 : hors production, la passerelle n'est publiée que sur la boucle locale
+    # (`GATEWAY_BIND`, par défaut 127.0.0.1) ; une machine de mesure la publie sur son
+    # interface privée. `!override` remplace la publication de la base, sur toutes
+    # les interfaces, au lieu de s'y ajouter.
+    ports: !override
+      - '${GATEWAY_BIND:-127.0.0.1}:${GATEWAY_PORT:-8099}:80'
     environment:
       # Le laboratoire montre la route reprise : il ouvre les routes de démonstration.
       ECOSHIELD_RESCUE: '1'
