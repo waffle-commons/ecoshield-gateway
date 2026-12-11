@@ -231,6 +231,25 @@ déclaré dans `TRUSTED_PROXIES`, tous les clients partagent au contraire le sea
 **Conséquence :** la protection volumétrique reste celle d'un CDN, d'un WAF ou de l'ingress. Le
 limiteur protège le monolithe des rafales d'un client, pas l'infrastructure d'une attaque.
 
+### Un client lent est borné, pas arrêté
+
+Caddy lit les en-têtes d'une requête avant de la confier à un worker, en 10 s au plus
+(`CADDY_READ_HEADER_TIMEOUT`). Le corps, lui, est lu par le worker qui traite la requête, puisque la
+passerelle le relaie en flux : un client qui l'envoie lentement garde ce worker jusqu'à 30 s, comptées
+depuis le début de la requête (`CADDY_READ_BODY_TIMEOUT`), puis la lecture échoue. Aucun délai ne borne
+l'écriture de la réponse (ni Caddy par défaut, ni la Caddyfile) : un client qui lit lentement une longue
+réponse garde le worker qui la lui envoie aussi longtemps qu'il la lit.
+
+La pile de production compte 16 workers (`WORKER_COUNT`). Seize clients qui envoient lentement leur
+corps les occupent donc tous, jusqu'à 30 s chacun, et les requêtes suivantes attendent qu'un worker se
+libère ; seize clients qui lisent lentement de longues réponses, aussi longtemps qu'ils lisent. Le
+limiteur n'y change rien : il compte les requêtes d'une adresse, pas ses connexions en cours. C'est une
+borne déduite de la configuration : aucune campagne de clients lents n'a tourné contre la passerelle.
+
+**Conséquence :** la limite par connexion et par adresse revient au frontal : un CDN, un WAF, l'ingress,
+ou un proxy inverse qui reçoit la requête entière avant de la transmettre et garde la réponse en mémoire
+tampon.
+
 ### Redis est un composant sensible
 
 Il garde des réponses mises en cache, dont celles de la route reprise `/api/users/{id}` (adresses

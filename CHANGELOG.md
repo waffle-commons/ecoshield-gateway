@@ -43,6 +43,11 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
   inconnue, une CA privée face au seul magasin de l'image, la même CA ajoutée par une image dérivée, et un
   Redis en clair. `SECURITY.md` décrit le magasin de CA de l'image et les deux façons d'y faire connaître une
   CA privée.
+- **La borne d'un client lent, dans `SECURITY.md`** (GW-11) : les en-têtes sont lus par Caddy avant qu'un
+  worker ne soit pris (10 s) ; un corps envoyé lentement garde son worker jusqu'à 30 s, et aucun délai ne borne
+  l'écriture de la réponse. Seize clients lents occupent donc les 16 workers de la production ; le limiteur,
+  qui compte les requêtes et non les connexions, n'y change rien. Une borne déduite de la configuration, non
+  mesurée : la limite par connexion revient au frontal.
 
 ### Sécurité
 
