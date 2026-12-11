@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Factory\AppKernelFactory;
+use App\Factory\FrontControllerGuard;
 use Waffle\Commons\Config\DotEnv;
 use Waffle\Commons\Contracts\Constant\Constant;
 use Waffle\Commons\Http\Emitter\ResponseEmitter;
@@ -23,6 +24,11 @@ $root = dirname(path: __DIR__);
 $envRegistry = array_merge(new DotEnv(path: $root)->load(), getenv());
 $env = $envRegistry[Constant::APP_ENV] ?? Constant::ENV_PROD;
 $debug = filter_var($envRegistry[Constant::APP_DEBUG] ?? false, FILTER_VALIDATE_BOOL);
+
+// GW-06 : l'environnement `test` est réservé à la suite PHPUnit, qui assemble la
+// passerelle en mémoire sans passer par ce fichier. Servi, il accepterait le debug
+// et une liste d'hôtes de confiance vide : le contrôleur frontal refuse de démarrer.
+FrontControllerGuard::assertServable($env);
 
 $kernel = AppKernelFactory::create(root: $root, envRegistry: $envRegistry, env: $env, debug: $debug);
 
