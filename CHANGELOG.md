@@ -28,6 +28,16 @@ La trajectoire suit la maturité de la passerelle, pas le calendrier du framewor
 En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publication
 (`bin/framework-local.sh`).
 
+### Ajouté
+
+- **L'image de production sur un framework non publié** (D1 a) : l'étage `builder-export` du
+  `docker/Dockerfile` installe les paquets `waffle-commons` depuis un export propre du monorepo (les commits
+  qu'il enregistre, exportés par son `bench/scripts/clean-export.py`), le reste depuis `composer.lock`. L'image
+  ne diffère que par là de celle du compose, qui reste le défaut, et porte les deux commits en étiquettes ; la
+  surcharge `docker-compose.export.yml` lance la pile sur elle. Les mesures de la `0.3.0` et l'endurance de la
+  beta8 tournent ainsi sur une image de production avant la publication du framework. Commandes :
+  `CONTRIBUTING.md`.
+
 ### Sécurité
 
 - S-A01-09.
@@ -144,6 +154,10 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
   de chemin, et la fait traverser par le proxy contre un vrai Redis. Les échecs d'un groupe n'ouvrent que
   son circuit : ses requêtes répondent 503 sans appeler le monolithe, les autres routes passent toujours.
   La passerelle garde un circuit par origine : c'est un essai, pas un changement de comportement.
+- **L'image de l'export, construite et lancée** (2026-12-11, sur un ordinateur portable) : depuis le monorepo
+  `8ec4f44` et la passerelle `4419c48`, Composer installe les quinze paquets `waffle-commons` en `0.1.0-beta8`
+  et predis 3.8.0, comme l'arbre local qu'ont vérifié les tests ; l'image ne contient aucun chemin interdit
+  (`clean-export.py check-image`, 14 590 entrées), et la pile de production répond sur sa sonde de santé.
 
 ---
 

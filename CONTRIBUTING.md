@@ -100,9 +100,53 @@ bin/framework-local.sh resync                        # après un changement dans
 
 Une fois la version publiée : supprimer `composer.local.*` et `var/framework-local/`, puis
 `composer update 'waffle-commons/*'`, et repasser les portes sur les paquets de Packagist. Tant que
-ce n'est pas fait, l'image de production — qui installe depuis `composer.lock` — ne se construit pas
-sur la nouvelle version : le laboratoire tourne alors avec la surcharge de développement
-(`-f docker-compose.dev.yml` en dernier).
+ce n'est pas fait, l'image de production du compose — qui installe depuis `composer.lock` — ne se
+construit pas sur la nouvelle version. Le laboratoire tourne alors avec la surcharge de développement
+(`-f docker-compose.dev.yml` en dernier) ; une mesure, elle, tourne sur l'image de l'export, ci-dessous.
+
+### L'image de production sur un framework non publié (mainteneurs)
+
+Une mesure publiée vient toujours d'une image de production. Entre deux publications du framework,
+l'étage `builder-export` du `docker/Dockerfile` construit cette image sur un **export propre** du
+monorepo : les commits qu'enregistre un commit du monorepo, sans fichier ignoré par git ni `.env`,
+exportés par son `bench/scripts/clean-export.py`. Les paquets `waffle-commons` viennent de l'export,
+le reste de `composer.lock`, et Composer ne met à jour que les premiers et leurs dépendances : l'image
+ne diffère que par là de celle du compose. Elle porte les deux commits en étiquettes
+(`io.waffle-commons.umbrella`, `org.opencontainers.image.revision`).
+
+La passerelle s'exporte depuis un commit, jamais depuis l'arbre de travail : commiter d'abord. Depuis
+la racine de ce dépôt (`clean-export.py` refuse un dossier de sortie qui existe déjà) :
+
+```bash
+EXPORT="$(mktemp -d)"   # hors du monorepo
+../../bench/scripts/clean-export.py export --out "$EXPORT/umbrella" \
+  --only cache --only config --only container --only contracts --only data --only error-handler \
+  --only http --only http-client --only log --only pipeline --only routing --only runtime \
+  --only security --only utils --only waffle \
+  --gateway . --gateway-commit HEAD --gateway-out "$EXPORT/gateway"
+sha() { python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["sha"])' \
+  "$EXPORT/gateway/EXPORT-MANIFEST.json" "$1"; }
+docker build -f "$EXPORT/gateway/docker/Dockerfile" --target prod \
+  --build-arg APP_BUILDER=builder-export --build-context framework="$EXPORT/umbrella" \
+  --label "io.waffle-commons.umbrella=$(sha umbrella)" --label "org.opencontainers.image.revision=$(sha gateway)" \
+  -t ecoshield-gateway:prod-export "$EXPORT/gateway"
+../../bench/scripts/clean-export.py check-image ecoshield-gateway:prod-export --record "$EXPORT/image-check.json"
+```
+
+Les `--only` sont les paquets `waffle-commons` du `composer.json` : un paquet absent de l'export
+arrête la construction (« paquet absent de l'export »). La pile tourne ensuite sur cette image, la
+surcharge `docker-compose.export.yml` en dernier, qui ne la reconstruit pas et ne la tire d'aucun
+registre :
+
+```bash
+GATEWAY_IMAGE=ecoshield-gateway:prod-export docker compose \
+  -f docker-compose.yml -f docker-compose.perf.yml -f docker-compose.export.yml up -d
+```
+
+Le manifeste de l'export (`EXPORT-MANIFEST.json`) et le registre de `check-image` (l'identifiant et
+les digests de l'image) se gardent avec les résultats d'une mesure : ils relient chaque chiffre à ses
+commits. Une fois le framework publié, la passerelle se reverrouille sur Packagist, et une courte
+mesure de confirmation précède sa publication.
 
 ### Mettre à jour une image épinglée (mainteneurs)
 
