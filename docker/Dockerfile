@@ -2,17 +2,19 @@
 #
 # EcoShield Gateway — image FrankenPHP (mode worker).
 #
-# FrankenPHP 1.13.6 sur PHP 8.5.13 (Caddy 2.11.9) : la version du squelette et des
+# FrankenPHP 1.14.3 sur PHP 8.5.14 (Caddy 2.11.9) : la version du squelette et des
 # moteurs du banc de l'écosystème.
-ARG FRANKEN_VERSION='1.13.6'
-ARG PHP_VERSION='8'
+ARG FRANKEN_VERSION='1.14.3'
+# 8.5, jamais `8` : depuis FrankenPHP 1.14.0, l'étiquette `php8` désigne PHP 8.6 ; la v1 du
+# framework reste sur 8.5.
+ARG PHP_VERSION='8.5'
 ARG OS='trixie'
 # Digest de l'image de base : une étiquette bouge, un digest non (construction
 # reproductible). À changer AVEC FRANKEN_VERSION : Docker résout
 # `étiquette@digest` par le seul digest, donc un digest oublié construit
-# l'ancienne image. Le nouveau : `docker pull dunglas/frankenphp:<version>-php8-trixie`,
+# l'ancienne image. Le nouveau : `docker pull dunglas/frankenphp:<version>-php8.5-trixie`,
 # puis `docker image inspect --format '{{index .RepoDigests 0}}'` sur la même étiquette.
-ARG FRANKEN_DIGEST='@sha256:16459935c294791b28d6895cc4b155b99c0bdbb61c7cacc63ac96785db12ca57'
+ARG FRANKEN_DIGEST='@sha256:844173728f930a0d5ce86a2b75255b32966b57842f2a302c63fa2c13db687ffb'
 # Composer, épinglé de la même façon : `composer:latest` changeait d'installeur
 # d'une construction à l'autre, sans que rien ne le signale. La version et le
 # digest sont ceux du squelette du framework, et ceux qu'installe le monolithe du
