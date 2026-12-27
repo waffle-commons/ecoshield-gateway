@@ -8,6 +8,8 @@ use Waffle\Commons\Config\DotEnv;
 use Waffle\Commons\Contracts\Constant\Constant;
 use Waffle\Commons\Http\Emitter\ResponseEmitter;
 use Waffle\Commons\Http\Factory\GlobalsFactory;
+use Waffle\Commons\Log\Channel\LogChannel;
+use Waffle\Commons\Log\StreamLogger;
 use Waffle\Commons\Runtime\WaffleRuntime;
 
 require_once __DIR__ . '/../vendor/autoload.php';
@@ -39,5 +41,10 @@ $kernel = AppKernelFactory::create(root: $root, envRegistry: $envRegistry, env: 
 // APP_ENV, jamais dans une superglobale depuis le contrôleur frontal.
 $maxRequests = (int) ($envRegistry['MAX_REQUESTS'] ?? 500);
 
-new WaffleRuntime(new GlobalsFactory(uploadBaseDir: $root . '/var/uploads'), new ResponseEmitter())
-    ->loop(kernel: $kernel, maxRequests: $maxRequests);
+// Le journal du runtime est la seule trace des pannes hors du gestionnaire d'erreurs :
+// requête malformée, kernel ou émetteur en échec, travail d'après réponse.
+new WaffleRuntime(
+    new GlobalsFactory(uploadBaseDir: $root . '/var/uploads'),
+    new ResponseEmitter(),
+    new StreamLogger(channel: LogChannel::CORE),
+)->loop(kernel: $kernel, maxRequests: $maxRequests);

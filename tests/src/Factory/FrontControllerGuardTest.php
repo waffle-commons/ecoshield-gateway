@@ -6,6 +6,7 @@ namespace AppTests\Factory;
 
 use App\Exception\TestEnvironmentServedException;
 use App\Factory\FrontControllerGuard;
+use AppTests\Helper\FrontController;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
@@ -58,31 +59,10 @@ final class FrontControllerGuardTest extends TestCase
     #[Test]
     public function the_front_controller_stops_on_the_test_environment(): void
     {
-        $index = dirname(__DIR__, 3) . '/public/index.php';
-        $environment = getenv();
-        $environment[Constant::APP_ENV] = Constant::ENV_TEST;
+        $run = FrontController::run([Constant::APP_ENV => Constant::ENV_TEST]);
 
-        $pipes = [];
-        $process = proc_open(
-            [PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'log_errors=0', $index],
-            [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
-            $pipes,
-            null,
-            $environment,
-        );
-        self::assertIsResource($process);
-        $out = $pipes[1] ?? null;
-        $err = $pipes[2] ?? null;
-        self::assertIsResource($out);
-        self::assertIsResource($err);
-        $stdout = (string) stream_get_contents($out);
-        $stderr = (string) stream_get_contents($err);
-        fclose($out);
-        fclose($err);
-        $exitCode = proc_close($process);
-
-        self::assertSame(255, $exitCode, $stdout . $stderr);
-        self::assertStringContainsString(TestEnvironmentServedException::class, $stderr);
-        self::assertSame('', $stdout);
+        self::assertSame(255, $run->exitCode, $run->stdout . $run->stderr);
+        self::assertStringContainsString(TestEnvironmentServedException::class, $run->stderr);
+        self::assertSame('', $run->stdout);
     }
 }

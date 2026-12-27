@@ -11,10 +11,11 @@ use PHPUnit\Framework\TestCase;
 /**
  * La CI ne fait confiance à aucune étiquette mobile : chaque action est épinglée
  * sur un commit (40 caractères hexadécimaux, la version en commentaire), comme
- * dans les composants du framework, et le scanner de secrets sur le condensat de
- * son image. Son jeton ne fait que lire le dépôt, et aucune extraction ne le
- * garde. Dependabot propose les montées de version des actions et des
- * dépendances Composer, jamais celles des images.
+ * dans les composants du framework, le scanner de secrets sur le condensat de
+ * son image, Composer sur celui de son archive, et l'auditeur igor-php ne tourne
+ * qu'une fois la sienne vérifiée. Son jeton ne fait que lire le dépôt, et aucune
+ * extraction ne le garde. Dependabot propose les montées de version des actions
+ * et des dépendances Composer, jamais celles des images.
  */
 #[CoversNothing]
 final class ContinuousIntegrationTest extends TestCase
@@ -58,6 +59,48 @@ final class ContinuousIntegrationTest extends TestCase
             '/uses: trufflesecurity\/trufflehog@[0-9a-f]{40} # v(\d+\.\d+\.\d+)\n(?:\s+.*\n)*?\s+version: \1@sha256:[0-9a-f]{64}\n/',
             $workflow,
         );
+    }
+
+    /** Chaque job prend le même Composer, celui de l'image, par version et par condensat. */
+    #[Test]
+    public function every_job_takes_the_pinned_composer_of_the_image(): void
+    {
+        $workflow = file_get_contents(dirname(__DIR__, 2) . '/.github/workflows/main.yml');
+        $dockerfile = file_get_contents(dirname(__DIR__, 2) . '/docker/Dockerfile');
+        self::assertIsString($workflow);
+        self::assertIsString($dockerfile);
+
+        $version = [];
+        self::assertSame(1, preg_match("/^ARG COMPOSER_VERSION='(\d+\.\d+\.\d+)'$/m", $dockerfile, $version));
+        $tools = [];
+        self::assertGreaterThan(0, preg_match_all('/^\s+tools: (.+)$/m', $workflow, $tools));
+        $pins = array_values(array_unique($tools[1] ?? []));
+
+        self::assertCount(1, $pins);
+        self::assertMatchesRegularExpression(
+            '/^composer:' . preg_quote($version[1] ?? '', '/') . '@sha256:[0-9a-f]{64}$/',
+            $pins[0] ?? '',
+        );
+    }
+
+    /**
+     * L'auditeur igor-php ne passe que par `scripts/igor-pinned.sh`, qui vérifie l'archive de
+     * la version épinglée avant d'en lancer le binaire : `vendor/bin/igor-php` le télécharge et
+     * le lance tel quel.
+     */
+    #[Test]
+    public function the_igor_auditor_only_runs_through_the_script_that_checks_it(): void
+    {
+        $root = dirname(__DIR__, 2);
+        $workflow = file_get_contents($root . '/.github/workflows/main.yml');
+        $composer = file_get_contents($root . '/composer.json');
+        self::assertIsString($workflow);
+        self::assertIsString($composer);
+
+        self::assertFileExists($root . '/scripts/igor-pinned.sh');
+        self::assertStringContainsString("run: bash scripts/igor-pinned.sh .\n", $workflow);
+        self::assertStringContainsString('"igor": "bash scripts/igor-pinned.sh ."', $composer);
+        self::assertDoesNotMatchRegularExpression('/^[^#\n]*vendor\/bin\/igor-php/m', $workflow . $composer);
     }
 
     /**

@@ -61,10 +61,17 @@ final class RateLimitFactory
 
         return new RateLimitMiddleware(
             $limiter,
-            new TrustedProxyClientIpResolver(self::trustedProxies($config)),
+            self::clientIp($config),
             $securityContext,
             $responseFactory,
+            logger: $logger,
         );
+    }
+
+    /** L'adresse du client derrière les proxys de confiance : celle que compte le limiteur et que nomme un refus. */
+    public static function clientIp(ConfigInterface $config): TrustedProxyClientIpResolver
+    {
+        return new TrustedProxyClientIpResolver(self::trustedProxies($config));
     }
 
     /**

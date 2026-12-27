@@ -41,7 +41,7 @@ composer igor     # sûreté en mode worker
 | Porte | Exigence | Raison |
 |---|---|---|
 | `mago` | **Zéro sortie** — pas d'erreur, pas d'avertissement, pas de note | Une ligne de base rend une dette invisible ; le projet n'en tolère aucune |
-| `tests` | Suite verte, couverture **≥ 95 %** | Actuellement 99.50 % : la régression se verrait |
+| `tests` | Suite verte, couverture **≥ 95 %** | Actuellement 100 % : la régression se verrait |
 | `igor` | **0 KO** | Un état résiduel en mode worker est une fuite de données entre clients |
 
 Les tests du pool Redis, du disjoncteur et du limiteur parlent à un **vrai Redis** : leurs scripts

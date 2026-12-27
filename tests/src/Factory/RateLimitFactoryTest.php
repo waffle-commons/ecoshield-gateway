@@ -8,12 +8,14 @@ use App\Factory\RateLimitFactory;
 use App\Security\AnonymousSecurityContext;
 use AppTests\Helper\StubConfig;
 use AppTests\Helper\TestRedis;
+use AppTests\Helper\WarningRecorder;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
+use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Waffle\Commons\Http\Factory\ResponseFactory;
 use Waffle\Commons\Http\Factory\ServerRequestFactory;
@@ -121,10 +123,31 @@ final class RateLimitFactoryTest extends TestCase
         self::assertNotSame('', $refused->getHeaderLine('Retry-After'));
     }
 
+    /** Un refus laisse une ligne : le client, lu derrière le proxy de confiance, et l'adresse de la connexion. */
+    #[Test]
+    public function a_refusal_is_logged_with_the_client_and_the_peer(): void
+    {
+        $proxy = self::address();
+        $client = self::address();
+        $journal = new WarningRecorder();
+        $limiter = self::limiter([
+            'waffle.security.rate_limit.capacity' => '1',
+            'gateway.trusted_proxies' => $proxy,
+        ], $journal);
+
+        $limiter->process(self::request($proxy, $client), self::ok());
+        self::assertSame([], $journal->warnings);
+        self::assertSame(429, $limiter->process(self::request($proxy, $client), self::ok())->getStatusCode());
+
+        self::assertCount(1, $journal->warnings);
+        $context = $journal->contexts[0] ?? [];
+        self::assertSame([$client, $proxy], [$context['ip'] ?? null, $context['peer'] ?? null]);
+    }
+
     /**
      * @param array<string, string> $overrides
      */
-    private static function limiter(array $overrides): RateLimitMiddleware
+    private static function limiter(array $overrides, LoggerInterface $logger = new NullLogger()): RateLimitMiddleware
     {
         $limiter = RateLimitFactory::middleware(
             new StubConfig([
@@ -134,7 +157,7 @@ final class RateLimitFactoryTest extends TestCase
             ]),
             new AnonymousSecurityContext(),
             new ResponseFactory(),
-            new NullLogger(),
+            $logger,
         );
         self::assertNotNull($limiter);
 

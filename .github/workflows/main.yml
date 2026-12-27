@@ -64,7 +64,7 @@ jobs:
           php-version: ${{ matrix.php-version }}
           # ext-redis: composer.json requires it (the phpredis pools of the shared state).
           extensions: redis
-          tools: composer:v2
+          tools: composer:2.11.2@sha256:dd158c0afd41d15fac89e1b4e47b5d42911fe316c3687cd5edac98319b25d028
 
       # composer.json requires php ^8.5.13: stop here, before anything installs, when
       # setup-php resolves an older 8.5 release.
@@ -106,7 +106,7 @@ jobs:
         with:
           php-version: ${{ matrix.php-version }}
           extensions: redis
-          tools: composer:v2
+          tools: composer:2.11.2@sha256:dd158c0afd41d15fac89e1b4e47b5d42911fe316c3687cd5edac98319b25d028
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.composer/cache
@@ -130,7 +130,7 @@ jobs:
         with:
           php-version: ${{ matrix.php-version }}
           extensions: redis
-          tools: composer:v2
+          tools: composer:2.11.2@sha256:dd158c0afd41d15fac89e1b4e47b5d42911fe316c3687cd5edac98319b25d028
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.composer/cache
@@ -154,7 +154,7 @@ jobs:
         with:
           php-version: ${{ matrix.php-version }}
           extensions: redis
-          tools: composer:v2
+          tools: composer:2.11.2@sha256:dd158c0afd41d15fac89e1b4e47b5d42911fe316c3687cd5edac98319b25d028
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.composer/cache
@@ -178,7 +178,7 @@ jobs:
         with:
           php-version: ${{ matrix.php-version }}
           extensions: redis
-          tools: composer:v2
+          tools: composer:2.11.2@sha256:dd158c0afd41d15fac89e1b4e47b5d42911fe316c3687cd5edac98319b25d028
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.composer/cache
@@ -202,32 +202,16 @@ jobs:
         with:
           php-version: ${{ matrix.php-version }}
           extensions: redis
-          tools: composer:v2
+          tools: composer:2.11.2@sha256:dd158c0afd41d15fac89e1b4e47b5d42911fe316c3687cd5edac98319b25d028
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.composer/cache
           key: ${{ runner.os }}-php-${{ matrix.php-version }}-composer-${{ hashFiles('**/composer.lock') }}
       - run: composer install --no-progress --prefer-dist
-      # `vendor/bin/igor-php` is a bootstrapper, not the auditor: it asks the
-      # GitHub API for releases/latest and downloads THAT binary, so the composer
-      # constraint and composer.lock pin nothing, and it never re-downloads once
-      # a binary exists. Drop any binary a cache or an earlier run left behind,
-      # seed the version file it reads, then assert against the BINARY's own
-      # banner: `--version` prints to stderr, and the bootstrapper's download
-      # message also contains the version, so only an exact-line match on the
-      # merged stream proves the pin took. Same pin as the waffle-commons
-      # ecosystem (`.igor-version` in the umbrella).
-      - name: Pin the Igor auditor
-        env:
-          IGOR_VERSION: '0.10.1'
-        run: |
-          bin_dir=vendor/igor-php/igor-php/resources/bin
-          rm -rf "$bin_dir" && mkdir -p "$bin_dir"
-          printf '%s' "$IGOR_VERSION" > "$bin_dir/.version"
-          vendor/bin/igor-php --version 2>&1 | tee /dev/stderr | grep -qFx "igor-php version $IGOR_VERSION"
-
+      # The script pins the auditor's version and the SHA-256 of its release archive, and runs the
+      # binary only once the archive matches: `vendor/bin/igor-php` downloads one and runs it as is.
       - name: Run Igor PHP
-        run: vendor/bin/igor-php .
+        run: bash scripts/igor-pinned.sh .
 
   secret_scan:
     name: 🕵️ Secret Scanning (TruffleHog)
@@ -269,7 +253,7 @@ jobs:
         with:
           php-version: ${{ matrix.php-version }}
           extensions: redis
-          tools: composer:v2
+          tools: composer:2.11.2@sha256:dd158c0afd41d15fac89e1b4e47b5d42911fe316c3687cd5edac98319b25d028
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.composer/cache
@@ -298,7 +282,7 @@ jobs:
         with:
           php-version: ${{ matrix.php-version }}
           extensions: redis
-          tools: composer:v2
+          tools: composer:2.11.2@sha256:dd158c0afd41d15fac89e1b4e47b5d42911fe316c3687cd5edac98319b25d028
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.composer/cache
@@ -334,7 +318,7 @@ jobs:
           php-version: ${{ matrix.php-version }}
           extensions: mbstring, intl, xml, opcache, redis
           coverage: xdebug
-          tools: composer:v2
+          tools: composer:2.11.2@sha256:dd158c0afd41d15fac89e1b4e47b5d42911fe316c3687cd5edac98319b25d028
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.composer/cache

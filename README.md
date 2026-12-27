@@ -158,12 +158,12 @@ Un banc qui ne publie que ses bons résultats n'est pas un banc. Cinq réserves,
 
 | Brique | Choix | Raison |
 |---|---|---|
-| Moteur HTTP | **FrankenPHP 1.13.6** (Caddy 2.11.9), PHP 8.5.13 | Mode worker : le framework reste en mémoire entre les requêtes |
+| Moteur HTTP | **FrankenPHP 1.14.3** (Caddy 2.11.9), PHP 8.5.14 | Mode worker : le framework reste en mémoire entre les requêtes |
 | Framework | **[Waffle-Commons](https://github.com/waffle-commons) `0.1.0-beta7`** (`0.2.0`) | PHP 8.5 strict, sans dette, audité |
 | Standards | **PSR-7 / PSR-15 / PSR-16 / PSR-17 / PSR-18** | Aucun couplage propriétaire : le proxy accepte tout client conforme |
 | Résilience | **Limiteur de débit, reprises, disjoncteur** (`waffle-commons` NET-01/02/03) | État partagé dans Redis entre workers et instances |
 | Cache | **PSR-16** (Redis en production) | Partagé entre workers et entre instances ; une panne de Redis le contourne |
-| Qualité | **Mago** 0 diagnostic · **85 tests, 99.50 %** · **igor-php 0 KO** | Portes bloquantes, pas indicatives |
+| Qualité | **Mago** 0 diagnostic · **189 tests, 100 %** · **igor-php 0 KO** | Portes bloquantes, pas indicatives |
 
 **La passerelle ne passe que par la surface publique du framework.** Le proxy et le Shield ne
 connaissent que des interfaces PSR et des contrats `waffle-commons/contracts` ; les fabriques

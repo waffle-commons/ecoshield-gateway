@@ -57,6 +57,8 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 - S-A03-04 (LOW, ecoshield-gateway).
 - S-A04-06 (MEDIUM, ecoshield-gateway).
 - M-gateway-03 (LOW, ecoshield-gateway).
+- Deuxième audit : S-A03-01 (MEDIUM, skeleton), S-A08-01 (MEDIUM, routing), S-A09-01 (MEDIUM, runtime) et
+  S-A09-02 (LOW, auth).
 - S-A02-02 (MEDIUM, ecoshield-gateway).
 - S-A02-03 (LOW, ecoshield-gateway).
 - S-A02-10 (MEDIUM, ecoshield-gateway).
@@ -64,6 +66,12 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 - S-A02-06 (MEDIUM, ecoshield-gateway).
 - S-A06-04 (LOW, ecoshield-gateway).
 - S-A03-02 (LOW, ecoshield-gateway).
+- **L'image tourne sur FrankenPHP 1.14.3 et PHP 8.5.14** (au lieu de 1.13.2 et de 8.5.12), avec Caddy 2.11.9
+  et l'image de base toujours épinglée par digest. PHP 8.5.13 et 8.5.14 sont des versions de sécurité
+  (2026-11-19 et 2026-12-17). FrankenPHP 1.13.3 à 1.14.3 corrige des failles du mode worker, où l'état d'une
+  requête atteignait la suivante (GHSA-8qcf-v46r-g2mc, GHSA-75j9-f38w-7vc9, GHSA-8386-64gm-3m8q,
+  GHSA-pmvg-8483-mw84 et GHSA-6ch7-hcgm-ch56). `PHP_VERSION` vaut désormais `8.5`, plus `8` : depuis
+  FrankenPHP 1.14.0, l'étiquette `php8` désigne PHP 8.6.
 - **`X-Forwarded-For` ne garde la chaîne reçue que d'un proxy de confiance** (`TRUSTED_PROXIES`) :
   d'un autre pair, le monolithe ne reçoit que ce pair. Derrière un répartiteur de charge, renseigner
   `TRUSTED_PROXIES` pour que sa chaîne arrive au monolithe.
@@ -121,6 +129,12 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
   kernel par la configuration (`waffle.paths.root`) : la constante `APP_ROOT` n'est plus définie, ni par
   `public/index.php`, ni par l'amorce des tests. L'assemblage tient en trois étapes (`buildContainer`,
   `buildMiddleware`, `buildKernel`).
+- **Chaque refus du limiteur laisse un avertissement au journal** : le client, lu derrière les proxys de
+  confiance (`TRUSTED_PROXIES`), l'adresse de la connexion, et le chemin avec les seuls noms des paramètres.
+  Le journal du runtime s'ajoute à celui de la passerelle, sur le canal `core`.
+- **Les routes viennent toujours du code**, plus du cache partagé : la passerelle démarre aussi sans Redis.
+- **La CI prend le Composer de l'image, par condensat**, et igor-php 0.11.0 par `scripts/igor-pinned.sh`, que
+  lance aussi `composer igor`.
 - **La route reprise `/api/users/{id}` ne répond 503 que pour une base indisponible** (l'exception de
   contrat du composant data, ou une erreur du pilote PDO), et le consigne en avertissement dans le
   journal, que le conteneur lui fournit désormais. Toute autre erreur remonte au gestionnaire d'erreurs.

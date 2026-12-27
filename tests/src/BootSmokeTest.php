@@ -10,10 +10,13 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Psr\Http\Server\MiddlewareInterface;
 use RuntimeException;
 use Waffle\Commons\Config\DotEnv;
 use Waffle\Commons\Contracts\Core\KernelInterface;
+use Waffle\Commons\Contracts\Http\ClientIpResolverInterface;
 use Waffle\Commons\Http\Factory\ServerRequestFactory;
+use Waffle\Commons\Security\Middleware\SecurityMiddleware;
 
 /**
  * Test de fumée du boot.
@@ -220,6 +223,43 @@ final class BootSmokeTest extends TestCase
         self::assertGreaterThanOrEqual(400, $response->getStatusCode());
         // Refusé AVANT le limiteur : un Host forgé ne consomme aucun jeton.
         self::assertFalse($response->hasHeader('RateLimit-Limit'));
+    }
+
+    /**
+     * Le journal d'un refus nomme le client derrière les proxys de confiance, comme le limiteur. Aucune route
+     * livrée ne se refuse (toutes sont publiques) : une route reprise protégée par un voter, elle, le peut.
+     */
+    #[Test]
+    public function a_refusal_log_names_the_client_behind_the_trusted_proxies(): void
+    {
+        $kernel = self::kernel();
+        self::assertInstanceOf(Kernel::class, $kernel);
+
+        $security = array_find(
+            $kernel->middlewareStack->getMiddlewares(),
+            static fn(MiddlewareInterface $middleware): bool => $middleware instanceof SecurityMiddleware,
+        );
+        self::assertInstanceOf(SecurityMiddleware::class, $security);
+        self::assertInstanceOf(
+            ClientIpResolverInterface::class,
+            new \ReflectionProperty(SecurityMiddleware::class, 'clientIp')->getValue($security),
+        );
+    }
+
+    /**
+     * Sans Redis, la passerelle démarre et répond : les routes viennent du code, jamais du cache partagé, et
+     * le limiteur laisse passer.
+     */
+    #[Test]
+    public function the_gateway_boots_and_answers_without_redis(): void
+    {
+        $response = self::kernel(['CACHE_ADAPTER' => 'redis', 'REDIS_DSN' => 'redis://127.0.0.1:1'])->handle(
+            new ServerRequestFactory()
+                ->createServerRequest('GET', 'http://localhost/__ecoshield/health', self::peer())
+                ->withHeader('Host', 'localhost'),
+        );
+
+        self::assertSame(200, $response->getStatusCode());
     }
 
     /**

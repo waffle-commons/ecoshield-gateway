@@ -269,11 +269,15 @@ final readonly class AppKernelFactory
             'Missing "waffle.paths.controllers" in config/app.yaml.',
         );
 
-        $router = new Router($this->root . DIRECTORY_SEPARATOR . $controllersPath, $this->cache);
+        $router = new Router($this->root . DIRECTORY_SEPARATOR . $controllersPath);
         $router->boot(container: $container);
 
         $stack->add(middleware: new CoreRoutingMiddleware($router, $this->responseFactory));
-        $stack->add(middleware: new SecurityMiddleware(secureContainer: $container, logger: $this->logger));
+        $stack->add(middleware: new SecurityMiddleware(
+            secureContainer: $container,
+            logger: $this->logger,
+            clientIp: RateLimitFactory::clientIp($this->config),
+        ));
         $stack->add(middleware: new SecureHeadersMiddleware());
 
         return $stack;
