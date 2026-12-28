@@ -20,9 +20,15 @@ final class ComposeFiles
         return dirname(__DIR__, 3);
     }
 
+    /** La pile d'endurance, dont l'outil copie le fichier dans chaque run. */
+    public static function soak(): string
+    {
+        return self::root() . '/bench/soak/docker-compose.soak.yml';
+    }
+
     /**
-     * Les fichiers compose de la racine, au moins un : un motif qui ne désigne plus
-     * rien rendrait un test vide sans le dire.
+     * Les fichiers compose de la racine, au moins un, et la pile d'endurance : un motif
+     * qui ne désigne plus rien rendrait un test vide sans le dire.
      *
      * @return list<string>
      */
@@ -32,7 +38,7 @@ final class ComposeFiles
         Assert::assertIsArray($files);
         Assert::assertNotSame([], $files);
 
-        return $files;
+        return [...$files, self::soak()];
     }
 
     /**
@@ -84,8 +90,13 @@ final class ComposeFiles
         $images = [];
         foreach (self::all() as $file) {
             foreach (array_filter(self::services($file), is_array(...)) as $name => $service) {
-                // Une image construite ici (`build`), ou retirée (`!reset`), ne se tire pas.
-                if (array_key_exists('build', $service) || !is_string($service['image'] ?? null)) {
+                // Une image construite ici (`build`), chargée d'avance (`pull_policy: never`) ou
+                // retirée (`!reset`) ne se tire pas.
+                if (
+                    array_key_exists('build', $service)
+                    || ($service['pull_policy'] ?? null) === 'never'
+                    || !is_string($service['image'] ?? null)
+                ) {
                     continue;
                 }
 

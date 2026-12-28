@@ -1,0 +1,218 @@
+# bench/soak/docker-compose.soak.yml — la passerelle en endurance : 72 h (bêta 8), puis quatre semaines (RC1).
+#
+# Deux passerelles derrière un répartiteur qui interroge leur `/readyz` : redémarrer
+# l'unique instance d'une pile serait une panne, pas un arrêt propre. Derrière elles, le
+# monolithe Symfony (Nginx et PHP-FPM), Redis et PostgreSQL. Uniquement des images de
+# production : la passerelle de `bin/export-image.sh`, le monolithe de
+# `bench/legacy-symfony/image.sh`.
+#
+# L'outil est celui du monorepo (bench/soak/soak.py), que `subject.json` renseigne sur ce
+# fichier. Il en copie une version dans le dossier du run, écrit chaque variable
+# ci-dessous dans les fichiers d'environnement du run (secrets tirés au hasard, jamais
+# dans git), puis démarre cette copie. Rien ne redémarre tout seul : un conteneur qui
+# s'arrête est un constat, l'outil prévient au lieu de le masquer.
+#
+# Écarts avec la production, tous consignés avec le run :
+#  - MAX_REQUESTS au-dessus du total du run : un worker recyclé remettrait son tas à neuf
+#    et cacherait une fuite ;
+#  - le seuil du limiteur au-dessus du débit envoyé (config/app_soak.yaml) : toute la
+#    charge vient d'une seule adresse. Le limiteur reste actif ;
+#  - les routes de démonstration ouvertes : ce sont elles que la passerelle sert ;
+#  - l'option `metrics` de Caddy, lue sur son API d'admin, jamais publiée.
+name: ${SOAK_PROJECT:-ecoshield-soak}
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: '50m'
+    max-file: '20'
+
+x-gateway: &gateway
+  image: ${GATEWAY_IMAGE:?l'image de production de la passerelle (bin/export-image.sh)}
+  pull_policy: never
+  env_file: ${SOAK_APP_ENV_FILE:?le fichier d'environnement de l'application, écrit par soak.py}
+  environment:
+    # Traité comme la production ; charge config/app_soak.yaml par-dessus app.yaml.
+    APP_ENV: soak
+    APP_DEBUG: 'false'
+    SERVER_NAME: ':80'
+    UPSTREAM_URL: 'http://legacy-nginx:80'
+    CACHE_ADAPTER: redis
+    REDIS_DSN: 'redis://redis:6379'
+    # Le répartiteur, sur le réseau de la pile : les plages où Docker crée ses réseaux.
+    TRUSTED_PROXIES: '172.16.0.0/12,192.168.0.0/16'
+    READINESS_REQUIRED: ${READINESS_REQUIRED:-}
+    # `--set CADDY_SHUTDOWN_DELAY=0s` est le témoin du redémarrage progressif : sans ce
+    # délai, le répartiteur envoie encore du trafic à une instance qui ferme ses ports,
+    # et des requêtes doivent se perdre.
+    CADDY_SHUTDOWN_DELAY: ${CADDY_SHUTDOWN_DELAY:-5s}
+    CADDY_GLOBAL_OPTIONS: metrics
+    ECOSHIELD_RESCUE: '1'
+    MAX_REQUESTS: ${MAX_REQUESTS:?au-dessus du total de requêtes du run, consigné avec lui}
+    WORKER_COUNT: ${WORKER_COUNT:?}
+    # Le rôle de l'application, jamais le superutilisateur ; DB_PASSWORD vient du fichier
+    # d'environnement.
+    DB_DRIVER: pgsql
+    DB_HOST: postgres
+    DB_PORT: '5432'
+    DB_NAME: bench
+    DB_USER: bench
+    DB_POOL_SIZE: '4'
+  # Le durcissement du compose de production, à l'identique (docker-compose.yml).
+  read_only: true
+  security_opt:
+    - 'no-new-privileges:true'
+  cap_drop:
+    - ALL
+  cap_add:
+    - NET_BIND_SERVICE
+  volumes:
+    - { type: tmpfs, target: /tmp, tmpfs: { mode: 0o1777 } }
+    - { type: tmpfs, target: /config, tmpfs: { mode: 0o1777 } }
+    - { type: tmpfs, target: /data, tmpfs: { mode: 0o1777 } }
+    - { type: tmpfs, target: /app/var, tmpfs: { mode: 0o1777 } }
+  # Vide sur une VM de mesure, que la pile a pour elle seule ; une machine partagée avec
+  # k6 y met les processeurs du sujet.
+  cpuset: ${APP_CPUS:-}
+  stop_grace_period: 35s
+  restart: 'no'
+  logging: *logging
+  healthcheck:
+    test: ['CMD', 'curl', '-fsS', 'http://127.0.0.1/healthz']
+    interval: 5s
+    timeout: 3s
+    retries: 5
+    start_period: 20s
+  depends_on:
+    legacy-nginx:
+      condition: service_started
+    redis:
+      condition: service_healthy
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:17-alpine@sha256:526f86d93c6ea08fd3f1fe5605650cacc781b2c6013169a0ad8f42c7d3d84f32
+    env_file: ${SOAK_DB_ENV_FILE:?le fichier d'environnement de la base, écrit par soak.py}
+    environment:
+      POSTGRES_DB: bench
+      POSTGRES_USER: postgres
+      SOAK_DB_ROLE: bench
+    volumes:
+      # Dans l'ordre : le rôle de l'application, puis les 10 000 lignes que k6 sait nommer.
+      - type: bind
+        source: ./postgres/10-role-applicatif.sh
+        target: /docker-entrypoint-initdb.d/10-role-applicatif.sh
+        read_only: true
+      - type: bind
+        source: ./postgres/20-init.sql
+        target: /docker-entrypoint-initdb.d/20-init.sql
+        read_only: true
+    shm_size: 256m
+    cpuset: ${DATA_CPUS:-}
+    restart: 'no'
+    logging: *logging
+    healthcheck:
+      # Par TCP : pendant que l'image crée la base, son premier serveur n'écoute que sur
+      # la socket.
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U bench -d bench']
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  # Comme en production, Redis ne garde rien sur disque : son redémarrage vide le cache,
+  # les seaux du limiteur et le circuit, et la passerelle doit s'en remettre.
+  redis:
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    command: ['redis-server', '--save', '', '--appendonly', 'no']
+    cpuset: ${DATA_CPUS:-}
+    restart: 'no'
+    logging: *logging
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  # Le monolithe : un Symfony 5.4 volontairement figé, avec ses avis de sécurité connus
+  # (bench/legacy-symfony/README.md). Il n'est joignable que par les passerelles.
+  legacy-fpm:
+    image: ${LEGACY_IMAGE:?l'image du monolithe (bench/legacy-symfony/image.sh)}
+    pull_policy: never
+    env_file: ${SOAK_APP_ENV_FILE:?}
+    environment:
+      APP_ENV: prod
+      APP_DEBUG: '0'
+      DB_HOST: postgres
+      DB_PORT: '5432'
+      DB_NAME: bench
+      DB_USER: bench
+    cpuset: ${LB_CPUS:-}
+    restart: 'no'
+    logging: *logging
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  legacy-nginx:
+    image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+    volumes:
+      - type: bind
+        source: ./nginx/default.conf
+        target: /etc/nginx/conf.d/default.conf
+        read_only: true
+    cpuset: ${LB_CPUS:-}
+    restart: 'no'
+    logging: *logging
+    depends_on:
+      - legacy-fpm
+
+  gateway-1:
+    <<: *gateway
+
+  gateway-2:
+    <<: *gateway
+
+  # Le répartiteur : un Caddy, celui de l'image de base de la passerelle.
+  lb:
+    image: dunglas/frankenphp:1.14.3-php8.5-trixie@sha256:844173728f930a0d5ce86a2b75255b32966b57842f2a302c63fa2c13db687ffb
+    command: ['frankenphp', 'run', '--config', '/etc/caddy/Caddyfile']
+    volumes:
+      - type: bind
+        source: ./lb/Caddyfile
+        target: /etc/caddy/Caddyfile
+        read_only: true
+    ports:
+      # La boucle locale, ou l'adresse privée par laquelle le générateur joint la machine
+      # mesurée. Jamais toutes les interfaces.
+      - '${SOAK_BIND:-127.0.0.1}:${SOAK_PORT:-8099}:8094'
+    cpuset: ${LB_CPUS:-}
+    # Son API d'admin est coupée, celle qu'interroge la sonde de l'image.
+    healthcheck: { disable: true }
+    restart: 'no'
+    logging: *logging
+    depends_on:
+      - gateway-1
+      - gateway-2
+
+  # Ember consigne ce que chaque passerelle dit d'elle-même, une ligne JSON par intervalle
+  # sur sa sortie. Il partage le réseau de la passerelle, seul chemin vers son API d'admin.
+  # Consigner ne change rien ; son écran interactif, si : il active les journaux d'accès,
+  # ce qui redémarre tous les workers. Ne jamais l'ouvrir sur un run. soak.py le démarre à
+  # la demande (`prepare --ember`) et le redémarre avec sa passerelle.
+  ember-1: &ember
+    image: alexandredaubois/ember:1.7.2@sha256:07ebae71fe6bbf51fb9fff3dd952ce5d43e18159a459a5558ac7668921a18229
+    profiles: [ember]
+    command: ['--json', '--interval', '${EMBER_INTERVAL:-60s}']
+    network_mode: 'service:gateway-1'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    cpuset: ${LB_CPUS:-}
+    restart: 'no'
+    logging: *logging
+
+  ember-2:
+    <<: *ember
+    network_mode: 'service:gateway-2'

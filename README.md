@@ -280,6 +280,9 @@ k6 doit être installé **sur l'hôte** (`brew install k6`) : le lancer dans un 
 ferait repasser la charge par la pile réseau de la VM, c'est-à-dire par le biais que ce harnais
 corrige.
 
+L'endurance, 72 heures puis quatre semaines, a sa propre pile et son propre outil :
+[`bench/soak/README.md`](./bench/soak/README.md).
+
 Le harnais historique (`./bench/ladder.sh`, `./bench/soak.sh`, k6 dans le réseau compose) reste en
 place : il a produit [`bench/BENCH-RESULT.md`](./bench/BENCH-RESULT.md), et le conserver permet de
 vérifier les erreurs de méthode qu'il a coûtées plutôt que de les réécrire.

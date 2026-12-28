@@ -1,0 +1,42 @@
+{
+  "name": "ecoshield",
+  "compose": "docker-compose.soak.yml",
+  "files": {
+    "lb/Caddyfile": "lb/Caddyfile",
+    "nginx/default.conf": "../legacy-symfony/nginx/default.conf",
+    "postgres/10-role-applicatif.sh": "postgres/10-role-applicatif.sh",
+    "postgres/20-init.sql": "../sql/init.sql"
+  },
+  "scenario": "../k6/scenarios/endurance.js",
+  "images": {
+    "GATEWAY_IMAGE": "the gateway's production image (bin/export-image.sh)",
+    "LEGACY_IMAGE": "the Symfony monolith's image (bench/legacy-symfony/image.sh)"
+  },
+  "services": {
+    "gateway-1": "app",
+    "gateway-2": "app",
+    "legacy-fpm": "state",
+    "legacy-nginx": "state",
+    "lb": "state",
+    "postgres": "postgres",
+    "redis": "redis"
+  },
+  "watched": ["gateway-1", "gateway-2"],
+  "replicas": ["gateway-1", "gateway-2"],
+  "stages": [
+    { "name": "data", "up": ["postgres", "redis"], "wait": true },
+    { "name": "stack", "up": ["legacy-fpm", "legacy-nginx", "gateway-1", "gateway-2", "lb"] }
+  ],
+  "faults": {
+    "upstream": { "action": "outage", "services": ["legacy-nginx"], "scope": ["legacy-nginx"] },
+    "redis": { "action": "restart", "services": ["redis"], "scope": ["redis"] },
+    "db": { "action": "restart", "services": ["postgres"], "scope": ["postgres"] },
+    "pool": { "action": "exhaust", "services": ["postgres"], "scope": [] },
+    "rolling": { "action": "rolling", "services": ["gateway-1", "gateway-2"], "scope": ["gateway-1", "gateway-2"] }
+  },
+  "secrets": ["METRICS_TOKEN"],
+  "database": { "name": "bench", "role": "bench", "admin": "postgres" },
+  "queue": "",
+  "recorders": { "ember-1": "gateway-1", "ember-2": "gateway-2" },
+  "options": []
+}

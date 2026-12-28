@@ -46,6 +46,10 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
   `metrics` pour lire la file d'attente de FrankenPHP.
 - **`bin/export-image.sh`** construit et contrôle l'image de production sur un framework non publié : la liste
   des paquets vient du `composer.json`, plus de la documentation.
+- **La pile d'endurance** (`bench/soak/`) : deux passerelles durcies comme en production derrière un
+  répartiteur, le monolithe Symfony, Redis et PostgreSQL. L'outil du monorepo la conduit, avec ses pannes
+  (monolithe, Redis, base, connexions épuisées, redémarrage progressif). `bench/legacy-symfony/image.sh`
+  construit l'image du monolithe depuis le code commité.
 - **L'image de production sur un framework non publié** (D1 a) : l'étage `builder-export` du
   `docker/Dockerfile` installe les paquets `waffle-commons` depuis un export propre du monorepo (les commits
   qu'il enregistre, exportés par son `bench/scripts/clean-export.py`), le reste depuis `composer.lock`. L'image

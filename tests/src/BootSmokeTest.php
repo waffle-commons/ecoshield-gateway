@@ -116,6 +116,7 @@ final class BootSmokeTest extends TestCase
     {
         yield 'prod' => ['prod'];
         yield 'bench' => ['bench'];
+        yield 'soak' => ['soak'];
         yield 'staging' => ['staging'];
         yield 'valeur inconnue' => ['preprod'];
     }

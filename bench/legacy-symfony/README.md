@@ -20,8 +20,11 @@ avis de sécurité connus. Ils sont acceptés pour cet usage, et pour lui seul :
 - partout ailleurs, en production comme au laboratoire, le monolithe n'est joignable que par la
   passerelle.
 
-Un test (`tests/src/ProductionComposeTest.php`) vérifie qu'aucun fichier compose du dépôt ne publie
+Un test (`tests/src/ComposePublishingTest.php`) vérifie qu'aucun fichier compose du dépôt ne publie
 autre chose que la passerelle au-delà de la boucle locale.
+
+Le laboratoire et le banc construisent son image depuis l'arbre de travail ; `image.sh` la construit
+depuis le code commité, pour la pile d'endurance (`bench/soak/README.md`).
 
 Mettre le verrou à jour changerait le sujet mesuré : c'est une décision de banc, consignée avec la
 campagne qui la suit (`BENCHMARK_RESULTS.md`).

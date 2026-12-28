@@ -1,0 +1,11 @@
+# Surcharge de l'ENDURANCE, chargée avec APP_ENV=soak (bench/soak/docker-compose.soak.yml)
+# par-dessus app.yaml. Un seul réglage change : le seuil du limiteur, au-dessus de tout débit
+# que le générateur peut envoyer depuis son unique adresse. Le limiteur reste actif, et chaque
+# requête passe par son seau dans Redis, comme en production.
+#
+# Tout le reste est la production : le Shield aussi sur les routes reprises, le disjoncteur,
+# les délais. C'est ce qui distingue ce fichier d'app_bench.yaml.
+waffle:
+  security:
+    rate_limit:
+      capacity: 6000000

@@ -1,0 +1,23 @@
+# Le répartiteur de la pile d'endurance (bench/soak/docker-compose.soak.yml). Il tient la
+# place d'un Service Kubernetes : une passerelle dont `/readyz` ne répond plus 2xx quitte la
+# rotation. Aucune requête n'est rejouée sur l'autre : k6 voit donc chaque requête qu'un
+# arrêt perdrait.
+{
+	auto_https off
+	admin off
+}
+
+:8094 {
+	reverse_proxy gateway-1:80 gateway-2:80 {
+		lb_policy round_robin
+		health_uri /readyz
+		health_interval 1s
+		health_timeout 900ms
+		health_fails 1
+		health_passes 1
+		# Un hôte de confiance de la passerelle (config/app.yaml, trusted_hosts).
+		header_up Host localhost
+		# Quelle passerelle a répondu.
+		header_down X-Upstream {http.reverse_proxy.upstream.host}
+	}
+}
