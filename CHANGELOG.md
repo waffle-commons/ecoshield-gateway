@@ -196,6 +196,10 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 - **Le pool de threads, relevé par l'API d'admin de Caddy** (2026-12-11, FrankenPHP 1.13.6, l'image de
   l'export) : la production tourne sur 20 threads (16 workers, 4 ordinaires) ; le banc de mesure sur 6 avant la
   correction, sur 4 après (2 workers, 2 ordinaires).
+- **L'image de l'export et son pool de threads, sur FrankenPHP 1.14.3 et PHP 8.5.14** (2026-12-28, sur un
+  ordinateur portable) : construite depuis le monorepo `72d312b` et la passerelle `3729f68`, l'image ne contient
+  aucun chemin interdit (14 484 entrées), les deux piles répondent sur la sonde de santé, et le décompte n'a pas
+  changé : 20 threads en production (16 workers, 4 ordinaires), 4 sur le banc de mesure (2 et 2).
 - **Redis en TLS, par la sonde du laboratoire** (2026-12-11, l'image de l'export) : 6 cas sur 6 conformes, pour
   phpredis comme pour Predis. Le bon certificat et la CA ajoutée par une image dérivée passent ; un mauvais nom
   (« subjectAltName did not match »), une CA inconnue et une CA privée face au seul magasin de l'image

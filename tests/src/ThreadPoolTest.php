@@ -12,8 +12,9 @@ use PHPUnit\Framework\TestCase;
 /**
  * GW-15 : le pool de threads PHP de chaque pile. Depuis FrankenPHP 1.13,
  * `num_threads` (`PHP_NUM_THREADS`) compte les threads ordinaires et les workers
- * (`WORKER_COUNT`) s'y ajoutent ; mesuré le 2026-12-11 sur 1.13.6 par l'API
- * d'admin de Caddy (`/frankenphp/threads`). Jusqu'à 1.12, le pool comptait les
+ * (`WORKER_COUNT`) s'y ajoutent ; mesuré par l'API d'admin de Caddy
+ * (`/frankenphp/threads`) le 2026-12-11 sur 1.13.6, puis le 2026-12-28 sur
+ * 1.14.3 : le décompte n'a pas changé. Jusqu'à 1.12, le pool comptait les
  * workers : la campagne publiée a tourné sur « 4 threads / 2 workers ».
  */
 #[CoversNothing]

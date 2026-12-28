@@ -44,8 +44,9 @@ services:
       # de la campagne publiée (« 4 threads / 2 workers », vérifiée sur
       # FrankenPHP 1.12.2). Depuis 1.13, `PHP_NUM_THREADS` ne compte plus les
       # workers, qui s'y ajoutent : la valeur 4 de cette campagne ferait tourner
-      # 6 threads (mesuré sur 1.13.6 par l'API d'admin de Caddy). Figée pour ne
-      # plus suivre la machine ; le harnais relève le pool qui tourne.
+      # 6 threads. Mesuré sur 1.14.3 par l'API d'admin de Caddy : 2 et 2 en font
+      # bien 4. Figée pour ne plus suivre la machine ; le harnais relève le pool
+      # qui tourne.
       PHP_NUM_THREADS: '2'
       # LE réglage qui décide si le soak veut dire quelque chose.
       #

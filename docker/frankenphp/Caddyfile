@@ -18,7 +18,7 @@
 		#
 		# Depuis FrankenPHP 1.13, `num_threads` compte les threads ORDINAIRES, ceux
 		# des requêtes PHP qui ne vont pas à un worker, et les workers s'y ajoutent.
-		# Mesuré par l'API d'admin (`/frankenphp/threads`) sur 1.13.6 : 16 workers et
+		# Mesuré par l'API d'admin (`/frankenphp/threads`) sur 1.14.3 : 16 workers et
 		# le défaut de 4 font 20 threads, 2 workers et 2 en font 4. Jusqu'à 1.12, le
 		# pool comptait les workers et devait les dépasser. Le harnais relève donc le
 		# pool qui tourne, jamais ces variables (bench/scripts/perf-run.sh).
