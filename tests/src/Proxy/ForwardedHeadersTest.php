@@ -129,10 +129,11 @@ final class ForwardedHeadersTest extends TestCase
         ProxyFixture::controller($client)->proxy($request);
 
         $sent = $client->lastRequest();
-        self::assertFalse($sent?->hasHeader('Forwarded'));
-        self::assertFalse($sent?->hasHeader('X-Real-IP'));
-        self::assertFalse($sent?->hasHeader('X-Forwarded-Port'));
-        self::assertFalse($sent?->hasHeader('X-Forwarded-Prefix'));
+        self::assertNotNull($sent);
+        self::assertFalse($sent->hasHeader('Forwarded'));
+        self::assertFalse($sent->hasHeader('X-Real-IP'));
+        self::assertFalse($sent->hasHeader('X-Forwarded-Port'));
+        self::assertFalse($sent->hasHeader('X-Forwarded-Prefix'));
     }
 
     public function testWritesNoForwardedForWithoutAPeer(): void

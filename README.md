@@ -164,7 +164,7 @@ Un banc qui ne publie que ses bons résultats n'est pas un banc. Cinq réserves,
 | Résilience | **Limiteur de débit, reprises, disjoncteur** (`waffle-commons` NET-01/02/03) | État partagé dans Redis entre workers et instances |
 | Cache | **PSR-16** (Redis en production) | Partagé entre workers et entre instances ; une panne de Redis le contourne |
 | Exploitation | **Sondes, arrêt propre, métriques Prometheus** (`waffle-commons` OPS-01/02, OBS-01) | Une instance se retire du répartiteur avant de s'arrêter, et dit ce qu'elle fait |
-| Qualité | **Mago** 0 diagnostic · **227 tests, 100 %** · **igor-php 0 KO** | Portes bloquantes, pas indicatives |
+| Qualité | **Mago** 0 diagnostic · **236 tests, 100 %** · **igor-php 0 KO** | Portes bloquantes, pas indicatives |
 
 **La passerelle ne passe que par la surface publique du framework.** Le proxy et le Shield ne
 connaissent que des interfaces PSR et des contrats `waffle-commons/contracts` ; les fabriques
@@ -178,7 +178,7 @@ démonstration recherchée, une infrastructure réellement utile écrite contre 
 ### Pré-requis
 
 - Docker et Docker Compose
-- PHP 8.5.13 ou plus récent en CLI (développement local uniquement)
+- PHP 8.5.14 ou plus récent en CLI (développement local uniquement)
 
 ```bash
 git clone https://github.com/waffle-commons/ecoshield-gateway.git

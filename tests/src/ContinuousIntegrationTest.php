@@ -104,6 +104,25 @@ final class ContinuousIntegrationTest extends TestCase
     }
 
     /**
+     * Mago de même : ses quatre contrôles ne passent que par `scripts/mago-pinned.sh`, en CI comme
+     * par Composer, car `vendor/bin/mago` télécharge son programme et le lance tel quel.
+     */
+    #[Test]
+    public function mago_only_runs_through_the_script_that_checks_it(): void
+    {
+        $root = dirname(__DIR__, 2);
+        $workflow = file_get_contents($root . '/.github/workflows/main.yml');
+        $composer = file_get_contents($root . '/composer.json');
+        self::assertIsString($workflow);
+        self::assertIsString($composer);
+
+        self::assertFileExists($root . '/scripts/mago-pinned.sh');
+        self::assertSame(4, substr_count($workflow, 'run: bash scripts/mago-pinned.sh '));
+        self::assertSame(4, substr_count($composer, '": "bash scripts/mago-pinned.sh '));
+        self::assertDoesNotMatchRegularExpression('/^[^#\n]*vendor\/bin\/mago/m', $workflow . $composer);
+    }
+
+    /**
      * Le jeton du workflow ne fait que lire le dépôt, et aucun job ne l'élargit.
      * Aucune extraction ne le garde dans `.git/config`, où une étape suivante (un
      * plugin Composer, un test) pourrait le lire.

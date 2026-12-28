@@ -39,9 +39,10 @@ final class ProxyControllerTest extends TestCase
         ProxyFixture::controller($client)->proxy($request);
 
         $sent = $client->lastRequest();
-        self::assertFalse($sent?->hasHeader('Keep-Alive'));
-        self::assertFalse($sent?->hasHeader('Proxy-Authorization'));
-        self::assertSame('application/json', $sent?->getHeaderLine('Accept'));
+        self::assertNotNull($sent);
+        self::assertFalse($sent->hasHeader('Keep-Alive'));
+        self::assertFalse($sent->hasHeader('Proxy-Authorization'));
+        self::assertSame('application/json', $sent->getHeaderLine('Accept'));
     }
 
     public function testStripsHeadersNamedByTheConnectionHeader(): void
@@ -58,10 +59,11 @@ final class ProxyControllerTest extends TestCase
         ProxyFixture::controller($client)->proxy($request);
 
         $sent = $client->lastRequest();
-        self::assertFalse($sent?->hasHeader('X-Internal-Auth'));
-        self::assertFalse($sent?->hasHeader('X-Trace'));
-        self::assertFalse($sent?->hasHeader('Connection'));
-        self::assertSame('yes', $sent?->getHeaderLine('X-Keep'));
+        self::assertNotNull($sent);
+        self::assertFalse($sent->hasHeader('X-Internal-Auth'));
+        self::assertFalse($sent->hasHeader('X-Trace'));
+        self::assertFalse($sent->hasHeader('Connection'));
+        self::assertSame('yes', $sent->getHeaderLine('X-Keep'));
     }
 
     public function testRejectsRequestSmugglingViaConflictingFraming(): void

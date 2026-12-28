@@ -83,7 +83,7 @@ PY
 
 case "$MODE" in
   install)
-    [ -f "$GATEWAY/composer.local.lock" ] || cp "$GATEWAY/composer.lock" "$GATEWAY/composer.local.lock"
+    cp "$GATEWAY/composer.lock" "$GATEWAY/composer.local.lock"
     docker exec -w "$IN_CONTAINER" -e COMPOSER=composer.local.json "$CONTAINER" \
       composer update 'waffle-commons/*' --with-all-dependencies --no-interaction --no-progress
     docker exec -w "$IN_CONTAINER" -e COMPOSER=composer.local.json "$CONTAINER" \

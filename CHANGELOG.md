@@ -160,8 +160,11 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
   confiance (`TRUSTED_PROXIES`), l'adresse de la connexion, et le chemin avec les seuls noms des paramètres.
   Le journal du runtime s'ajoute à celui de la passerelle, sur le canal `core`.
 - **Les routes viennent toujours du code**, plus du cache partagé : la passerelle démarre aussi sans Redis.
-- **La CI prend le Composer de l'image, par condensat**, et igor-php 0.11.0 par `scripts/igor-pinned.sh`, que
-  lance aussi `composer igor`.
+- **PHP 8.5.14 ou plus récent est exigé** (`^8.5.14`, au lieu de `^8.5`) : la version de sécurité de
+  décembre 2026, celle de l'image.
+- **La CI prend le Composer de l'image, par condensat**, et ses deux outils d'analyse par un script qui vérifie
+  l'archive de la version avant de la lancer : igor-php 0.11.0 par `scripts/igor-pinned.sh`, Mago 1.61.0 (au lieu
+  de 1.59.0) par `scripts/mago-pinned.sh`. `composer igor` et `composer mago` passent par eux aussi.
 - **La route reprise `/api/users/{id}` ne répond 503 que pour une base indisponible** (l'exception de
   contrat du composant data, ou une erreur du pilote PDO), et le consigne en avertissement dans le
   journal, que le conteneur lui fournit désormais. Toute autre erreur remonte au gestionnaire d'erreurs.
