@@ -20,7 +20,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversNothing]
 final class ThreadPoolTest extends TestCase
 {
-    /** La Caddyfile lit les deux nombres dans l'environnement, avec 4 pour défaut. */
+    /** La Caddyfile lit les deux nombres dans l'environnement. L'image seule a les défauts du compose. */
     #[Test]
     public function the_caddyfile_takes_both_counts_from_the_environment(): void
     {
@@ -28,7 +28,7 @@ final class ThreadPoolTest extends TestCase
         self::assertIsString($caddyfile);
 
         self::assertMatchesRegularExpression('/^\s*num_threads \{\$PHP_NUM_THREADS:4\}$/m', $caddyfile);
-        self::assertMatchesRegularExpression('/^\s*num \{\$WORKER_COUNT:4\}$/m', $caddyfile);
+        self::assertMatchesRegularExpression('/^\s*num \{\$WORKER_COUNT:16\}$/m', $caddyfile);
     }
 
     /** La production : 16 workers et les 4 threads ordinaires du défaut, soit 20 threads. */

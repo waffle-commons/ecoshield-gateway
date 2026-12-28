@@ -323,7 +323,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
 Le déploiement passe par l'environnement (voir [`.env.example`](./.env.example)) :
 `UPSTREAM_URL` (le monolithe à protéger), `CACHE_ADAPTER` et `REDIS_DSN` (Shield, disjoncteur et
 limiteur), `TRUSTED_PROXIES` (les proxys devant la passerelle : **à renseigner derrière un
-répartiteur de charge**, sinon tous les clients partagent un seau), `WORKER_COUNT`, `MAX_REQUESTS`,
+répartiteur de charge**, sinon tous les clients partagent un seau), `WORKER_COUNT` (16), `MAX_REQUESTS`,
 et pour la route reprise `DB_*`, dont `DB_PING_FRESHNESS_MS` et les délais d'une base arrêtée, lente ou
 injoignable (`DB_CONNECT_TIMEOUT`, `DB_STATEMENT_TIMEOUT_MS`, `DB_TCP_USER_TIMEOUT_MS`). Pour l'exploitation :
 `READINESS_REQUIRED`, `METRICS_TOKEN`, `CADDY_SHUTDOWN_DELAY` et `CADDY_GRACE_PERIOD` (ci-dessous).
@@ -377,12 +377,23 @@ containers:
 
 **Quand le monolithe tombe.** Le circuit s'ouvre quand la moitié des appels échoue sur 10 secondes
 (`waffle.http_client.breaker.*`). Les routes relayées répondent alors 503 tout de suite, les routes reprises
-continuent, et le Shield sert chaque réponse jusqu'à la fin de sa durée de vie. Mesuré sur un portable, deux
-instances de 16 workers sous 200 requêtes par seconde : monolithe arrêté pendant 25 s, aucune route reprise n'a
-échoué. Un monolithe **figé**, qui accepte la connexion et se tait, coûte plus cher. Chaque worker qui l'attend est
-pris jusqu'à `total_timeout_ms` (10 s), et le circuit ne s'ouvre qu'aux premiers délais dépassés : dans la même
-mesure, les routes reprises ont échoué pendant 6 à 8 s. Ramener ce délai à la durée de la page la plus lente du
-monolithe raccourcit d'autant la coupure.
+continuent, et le Shield sert chaque réponse jusqu'à la fin de sa durée de vie. Jusqu'à cette ouverture, chaque
+requête relayée garde un worker pendant qu'elle attend, et ce sont ces workers qui manquent aux routes reprises.
+Mesuré sur un portable, avec deux instances de 16 workers et une requête sur dix relayée :
+
+| Panne | Débit | Routes reprises en échec | Routes reprises au-delà de 0,5 s |
+|---|---|---|---|
+| Machine arrêtée (3 essais) | 200 req/s | aucune | aucune |
+| Machine arrêtée (2 essais) | 400 req/s | aucune | 21 et 231, pendant 2,5 s au plus |
+| Monolithe **figé**, qui accepte la connexion et se tait (1 essai) | 200 req/s | 731, pendant 10 s | 165 |
+
+- **Un monolithe figé coûte plus cher**, parce que chaque worker qui l'attend est pris jusqu'à `total_timeout_ms`
+  (10 s) : le circuit ne s'ouvre qu'aux premiers délais dépassés. Ramener ce délai à la durée de la page la plus
+  lente du monolithe, et `budget_ms` avec lui, raccourcit d'autant la coupure.
+- **Garder au moins 10 workers**, toutes instances comprises, ou baisser `minimum_calls` à leur nombre : un
+  monolithe figé ne donne qu'un échec par worker et par délai, et le circuit ne s'ouvrirait jamais.
+- **Un monolithe distant** demande plus que les 250 ms de `connect_timeout_ms` : environ quatre allers-retours, avec
+  la négociation TLS.
 
 **Les métriques.** `/waffle-metrics` les donne au format Prometheus, pour toute l'instance : les
 compteurs vivent dans la mémoire partagée d'APCu, que tous les workers lisent. La page est fermée tant

@@ -184,11 +184,16 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
   (`DB_STATEMENT_TIMEOUT_MS`) ou quand la base n'acquitte plus un envoi pendant 5 s
   (`DB_TCP_USER_TIMEOUT_MS`). Une reprise dont une requête légitime dure plus longtemps relève la valeur. Une
   base figée qui acquitte encore les paquets reste sans borne : `SECURITY.md` donne la mesure et le remède.
-- **Le disjoncteur juge sur 10 secondes, au lieu de 60** (`waffle.http_client.breaker.window_seconds`). Les appels
-  sains d'avant la panne comptent dans la fenêtre : un monolithe arrêté sous charge gardait tous les workers en
-  attente pendant 12 s, et les routes reprises échouaient avec lui. Dans la même mesure (deux instances de 16
-  workers, 200 requêtes par seconde), aucune n'échoue plus. Un monolithe figé les fait encore échouer pendant 6 à
-  8 s, au lieu de 23 : le `README.md` dit pourquoi, et quel délai régler.
+- **Une machine arrêtée n'emporte plus les routes reprises avec elle.** Chaque requête relayée garde un worker
+  jusqu'à l'ouverture du circuit : à 200 requêtes par seconde sur deux instances de 16 workers, un monolithe arrêté
+  les gardait tous pendant 12 s. Le disjoncteur juge maintenant sur 10 secondes au lieu de 60, et la connexion au
+  monolithe a 250 ms au lieu d'une seconde. Dans la même mesure, aucune route reprise n'échoue plus ; à 400 requêtes
+  par seconde non plus, 231 au pire dépassant 0,5 s. Un monolithe distant demande un `connect_timeout_ms` plus long.
+- **Un transfert qui a épuisé ses 10 secondes n'est plus repris** (`budget_ms` : 10 000 au lieu de 15 000) : il gardait
+  son worker dix secondes de plus. Un monolithe figé, qui accepte la connexion et se tait, fait encore échouer les
+  routes reprises pendant 10 s, au lieu de 23 : le `README.md` dit pourquoi, et quels délais régler.
+- **L'image seule démarre 16 workers, comme le compose, au lieu de 4** (`WORKER_COUNT`). Avec moins de 10, un
+  monolithe figé ne donnerait jamais assez d'échecs pour ouvrir le circuit. Un test tient ces valeurs ensemble.
 - **`SECURITY.md` et le `README.md` décrivent la garde SSRF telle qu'elle est** depuis la mise à niveau : active,
   et l'amont configuré est le seul hôte exempté. Ils la disaient encore absente. La table des versions
   supportées suit la `0.2.0`, publiée.
@@ -254,8 +259,11 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
   pendant que le trafic est encore servi, les ports ferment après 5 s environ, un envoi de 10 s commencé avant
   l'arrêt reçoit son 200, et le conteneur sort en 0 après 7,4 s.
 - **Une base figée, sur la même image** (2 workers, base suspendue) : ce que `SECURITY.md` rapporte sous « Une base
-  figée n'est pas bornée ». Une instance seule : le redémarrage progressif de deux instances reste à mesurer, comme
-  l'effet du `query_timeout` d'un PgBouncer.
+  figée n'est pas bornée ». L'effet du `query_timeout` d'un PgBouncer reste à mesurer.
+- **La pile d'endurance, répétée avec ses cinq pannes** (2026-12-28, sur un ordinateur portable, images de
+  production) : le redémarrage de Redis et le redémarrage progressif des deux instances ne perdent aucune requête.
+  Le même redémarrage sans l'arrêt propre en perd 85 : le contrôle voit donc une perte. Le redémarrage de PostgreSQL
+  fait échouer 10 requêtes et ses connexions épuisées 182, toutes sur la route qui lit la base.
 - **Redis en TLS, par la sonde du laboratoire** (2026-12-11, l'image de l'export) : 6 cas sur 6 conformes, pour
   phpredis comme pour Predis. Le bon certificat et la CA ajoutée par une image dérivée passent ; un mauvais nom
   (« subjectAltName did not match »), une CA inconnue et une CA privée face au seul magasin de l'image

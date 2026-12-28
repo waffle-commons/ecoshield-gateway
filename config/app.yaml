@@ -117,20 +117,28 @@ waffle:
     # idempotentes (GET, HEAD, OPTIONS, PUT, DELETE), sur échec réseau ou
     # 429/502/503/504, avec un recul exponentiel à gigue complète plafonné à
     # `max_delay_ms`. Aucune attente ne démarre au-delà de `budget_ms` : le pire
-    # cas vaut ce budget plus un transfert complet (RFC-024 §3.3), 25 s ici.
+    # cas vaut ce budget plus un transfert complet (RFC-024 §3.3), 20 s ici.
     # `max_attempts: 1` coupe les reprises. La passerelle ne rejoue jamais un
     # POST ni un PATCH : `retry_non_idempotent` n'est pas lue.
     # Bornes du contrat : 1 à 10 tentatives, `base_delay_ms` et `max_delay_ms` de
     # 1 à 60000 ms, `budget_ms` de 1 à 120000 ms, et `base_delay_ms` ≤
     # `max_delay_ms` ≤ `budget_ms` ; une valeur hors bornes fait échouer le
     # démarrage.
+    #
+    # Un appel qui attend un monolithe en panne garde son worker, et les routes
+    # reprises attendent avec lui. Deux valeurs sont donc courtes à dessein :
+    #  - la connexion a 250 ms, résolution du nom et négociation TLS comprises :
+    #    assez pour un monolithe sur le même réseau. Un monolithe distant en demande
+    #    plus, environ quatre allers-retours ;
+    #  - `budget_ms` égale `total_timeout_ms` : un transfert qui a épuisé ce délai
+    #    n'est pas repris, il garderait son worker dix secondes de plus.
     resilience:
-      connect_timeout_ms: 1000
+      connect_timeout_ms: 250
       total_timeout_ms: 10000
       max_attempts: 3
       base_delay_ms: 100
       max_delay_ms: 2000
-      budget_ms: 15000
+      budget_ms: 10000
     # Disjoncteur de l'amont, état partagé dans Redis par tous les workers et
     # toutes les instances : il s'ouvre quand `failure_rate_percent` % des appels
     # échouent (réseau, ou 502, 503 et 504) sur `window_seconds`, à partir de
@@ -143,12 +151,14 @@ waffle:
     # refroidissement, au moins 1 appel, 1 à 10 appels d'essai ; actif, un
     # disjoncteur hors bornes fait échouer le démarrage.
     #
-    # La fenêtre est courte à dessein. Elle est fixe, et les appels sains d'avant
-    # la panne y comptent : à 60 s, le défaut du contrat, un monolithe arrêté sous
-    # charge gardait tous les workers en attente pendant 12 s, et les routes
-    # reprises échouaient avec lui. À 10 s, aucune n'échoue. Un monolithe figé, qui
-    # accepte la connexion et se tait, garde ses workers jusqu'à `total_timeout_ms` :
-    # c'est ce délai qui borne alors la coupure (README.md, « Exploitation »).
+    # La fenêtre est fixe, et les appels sains d'avant la panne y comptent : plus elle
+    # est longue, plus un monolithe qui tombe sous charge garde de workers avant que
+    # la moitié des appels n'ait échoué. Elle a pourtant un plancher. Un monolithe
+    # figé, qui accepte la connexion et se tait, ne donne qu'un échec par worker et
+    # par `total_timeout_ms` : le circuit ne s'ouvre jamais si `window_seconds` est
+    # plus court que ce délai, ou si `minimum_calls` dépasse le nombre de workers,
+    # toutes instances comprises. Avec moins de 10 workers, baisser `minimum_calls`
+    # d'autant. Mesures : README.md, « Quand le monolithe tombe ».
     breaker:
       enabled: true
       failure_rate_percent: 50

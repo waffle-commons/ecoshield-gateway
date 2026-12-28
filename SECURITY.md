@@ -310,7 +310,7 @@ réseau interne.
 | Contrôle | Statut |
 |---|---|
 | Analyse statique (Mago : lint, analyse, périmètre) | 0 diagnostic, aucune ligne de base tolérée |
-| Tests | 227 tests, **100 %** de couverture des lignes ; ceux du pool Redis, du disjoncteur et du limiteur contre un vrai Redis, les délais de la base contre un vrai PostgreSQL |
+| Tests | 235 tests, **100 %** de couverture des lignes ; ceux du pool Redis, du disjoncteur et du limiteur contre un vrai Redis, les délais de la base contre un vrai PostgreSQL |
 | Sûreté en mode worker (`igor-php` 0.11.0) | **0 KO** sur 28 fichiers · 28 sans état · 0 avertissement |
 | Périmètre (k6 + socket brute) | **280/280** assertions, aucun désync (laboratoire, image de production de la `0.2.0`) |
 | Redis en TLS (`bench/scripts/redis-tls-probe.sh`) | **6 cas sur 6** conformes pour les deux clients (laboratoire, image de production sur la `0.1.0-beta8` non publiée, décembre 2026) |

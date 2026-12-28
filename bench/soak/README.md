@@ -51,6 +51,10 @@ run="$(mktemp -d)/repetition"
 l'endurance à la moitié de ce débit. Les options, les machines et les alertes : la documentation de
 l'outil (`bench/soak/README.md` du monorepo).
 
+Le monolithe a une adresse fixe : sa panne est une machine qui ne répond plus, jamais un nom que
+Docker vient de retirer. Deux piles sur une même machine prennent donc chacune leur réseau :
+`--set SOAK_NET=172.16.214` pour la seconde.
+
 ## Le témoin du redémarrage progressif
 
 Un redémarrage qui ne perd aucune requête ne prouve quelque chose que si la même pile, sans l'arrêt

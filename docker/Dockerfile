@@ -36,7 +36,7 @@ FROM dunglas/frankenphp:${FRANKEN_VERSION}-php${PHP_VERSION}-${OS}${FRANKEN_DIGE
 # qui est la seule à être lue dès lors qu'on en fournit une.
 ENV APP_ENV=prod \
     SERVER_NAME=":80" \
-    WORKER_COUNT=4
+    WORKER_COUNT=16
 
 # Un SEUL pilote de base de données, et il est arrivé tard.
 #

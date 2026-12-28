@@ -32,7 +32,7 @@
 
 		worker {
 			file ./public/index.php
-			num {$WORKER_COUNT:4}
+			num {$WORKER_COUNT:16}
 		}
 	}
 	order php_server before file_server
