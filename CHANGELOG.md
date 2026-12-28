@@ -56,6 +56,10 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
   préchauffe, exclue des chiffres, et le processeur des deux machines : le rapport y lit laquelle a cédé. Ember y
   consigne l'état des threads de FrankenPHP. Une campagne écrit dans son propre dossier et n'en réécrit jamais une.
   Les outils ont leurs tests, en CI (`bench/tests/`).
+- **Le monolithe qui garde sa connexion PostgreSQL ouverte**, troisième sujet de la campagne. `LEGACY_DB_PERSISTENT=1`
+  règle `persistent` dans Doctrine, sur la même image ; sans elle, chaque requête ouvre une connexion, le réglage par
+  défaut. `bench/scripts/perf-run.sh compare` lance l'échelle et la courbe mémoire seules, sur le sujet qu'on lui nomme.
+  La campagne relève les connexions ouvertes au bout de chaque phase et celles que la base a refusées.
 - **`FPM_MAX_CHILDREN`** règle le nombre d'enfants PHP-FPM du monolithe de démonstration (64 par défaut).
 - **L'image de production sur un framework non publié** (D1 a) : l'étage `builder-export` du
   `docker/Dockerfile` installe les paquets `waffle-commons` depuis un export propre du monorepo (les commits

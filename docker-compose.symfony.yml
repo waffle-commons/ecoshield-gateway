@@ -39,6 +39,8 @@ services:
       DB_NAME: 'bench'
       DB_USER: 'bench'
       DB_PASSWORD: 'bench'
+      # 1 : chaque processus garde sa connexion PostgreSQL ouverte d'une requête à l'autre.
+      DB_PERSISTENT: '${LEGACY_DB_PERSISTENT:-0}'
     depends_on:
       - bench-postgres
 

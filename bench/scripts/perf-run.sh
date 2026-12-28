@@ -35,6 +35,7 @@
 #   soak       endurance à débit constant — l'invariant mémoire
 #   ladder     échelle de débit (modèle ouvert) — où la latence se dégrade
 #   memscale   empreinte en fonction de la concurrence (modèle fermé)
+#   compare    échelle + courbe mémoire, les deux expériences comparatives
 #   perimeter  assertions négatives de sécurité
 #   all        soak + périmètre (la campagne courte)
 #
@@ -47,6 +48,11 @@
 #   # Sur deux machines, depuis le générateur (docker-compose.client.yml sur l'autre) :
 #   CLIENT=ubuntu@10.0.0.10 TARGET=http://10.0.0.10:8099 LEGACY_TARGET=http://10.0.0.10:8098 \
 #     DURATION=3h bench/scripts/perf-run.sh full
+#
+#   # Puis le monolithe qui garde sa connexion PostgreSQL ouverte, sur la machine cliente et d'ici (~27 min) :
+#   LEGACY_DB_PERSISTENT=1 docker compose … up -d --no-deps legacy-fpm
+#   LADDER_WORKLOADS=legacydb MEMSCALE_SUBJECTS=legacydb CLIENT=… TARGET=… LEGACY_TARGET=… \
+#     bench/scripts/perf-run.sh compare
 #
 # Un run, un dossier : `bench/results/<RUN_ID>/` (la date UTC par défaut), ou `OUT`.
 # Le script refuse un dossier qui porte déjà une campagne.
@@ -97,8 +103,10 @@ VUS_STEPS="${VUS_STEPS:-8,16,32,64,128}"
 # l'autre non — qui est précisément ce que l'ajout d'une base a corrigé.
 #
 # Le défaut porte donc sur `dbread` / `legacydb` : MÊME requête, MÊME base, MÊME
-# ligne. Ce qui subsiste dans l'écart est le démarrage du framework, et rien
-# d'autre. C'est aussi la seule charge qui tienne réellement la concurrence
+# ligne. Deux choses subsistent dans l'écart : le démarrage du framework, et la
+# connexion à PostgreSQL, que le monolithe rouvre à chaque requête quand le worker
+# garde la sienne. `LEGACY_DB_PERSISTENT=1` retire la seconde, ce qui les sépare.
+# C'est aussi la seule charge qui tienne réellement la concurrence
 # ouverte, ce dont la courbe mémoire a besoin : une route qui répond en
 # microsecondes n'occupe pas un enfant PHP-FPM assez longtemps pour que le
 # nombre d'enfants reflète la concurrence demandée.
@@ -118,6 +126,8 @@ mkdir -p "$OUT"
 
 GATEWAY_CT='ecoshield-gateway'
 FPM_CT='ecoshield-legacy-fpm'
+BASE_CT='ecoshield-postgres'
+STARTED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 say() { printf '\n\033[1m→ %s\033[0m\n' "$*"; }
 
@@ -159,6 +169,27 @@ stop_samplers() {
   SAMPLERS=()
 }
 trap stop_samplers EXIT
+
+# Les connexions PostgreSQL ouvertes au bout d'une phase, contre la limite du serveur. Un relevé par phase, jamais
+# pendant la charge : un enfant PHP-FPM vit encore dix secondes après elle, avec la connexion qu'il garde. Une base
+# sur une autre machine ne se lit pas d'ici, et la campagne s'en passe.
+connections() {
+  local open
+  open="$(on_client docker exec "$BASE_CT" psql -U bench -d bench -Atc "SELECT count(*) || ',' ||
+    current_setting('max_connections') FROM pg_stat_activity
+    WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()" 2>/dev/null)" || return 0
+  [[ "$open" =~ ^[0-9]+,[0-9]+$ ]] || return 0
+  [[ -f "$OUT/perf-connections.csv" ]] || echo 'phase,open,max' > "$OUT/perf-connections.csv"
+  echo "$1,$open" >> "$OUT/perf-connections.csv"
+}
+
+# Et celles que la base a refusées depuis le début de la campagne, qui sont des erreurs chez le sujet.
+refused_connections() {
+  [[ -f "$OUT/perf-connections.csv" ]] || return 0
+  local refused
+  refused="$(on_client docker logs --since "$STARTED" "$BASE_CT" 2>&1 | grep -c 'too many clients already' || true)"
+  echo "refused,$refused," >> "$OUT/perf-connections.csv"
+}
 
 load() { k6 run -e TARGET="$TARGET" -e LEGACY_TARGET="$LEGACY_TARGET" -e RESULTS="$OUT" "$@"; }
 
@@ -211,7 +242,7 @@ preflight() {
 
   # La sonde mémoire DOIT être ouverte, sinon le soak tournerait et l'invariant
   # mémoire ne serait mesuré qu'au RSS — soit deux ordres de grandeur trop gros.
-  curl -fsS -H 'Host: localhost' "${TARGET}/__ecoshield/memory" | grep -q 'heap_bytes' \
+  [[ "$(curl -fsS -H 'Host: localhost' "${TARGET}/__ecoshield/memory")" == *heap_bytes* ]] \
     || { echo 'sonde mémoire fermée : lancer la pile avec docker-compose.perf.yml' >&2; exit 1; }
   echo '  sonde mémoire ouverte'
 }
@@ -298,6 +329,7 @@ run_ladder() {
       -e WORKLOAD="$workload" \
       bench/k6/scenarios/ladder.js 2>&1 | tee "$OUT/perf-ladder-${workload}-k6.txt"
     stop_samplers
+    connections "ladder-${workload}"
   done
 }
 
@@ -341,6 +373,7 @@ run_memscale() {
         bench/k6/scenarios/memscale.js 2>&1 | grep -E 'latence|requêtes' || true
 
       stop_samplers
+      connections "$label"
     done
   done
 }
@@ -369,14 +402,16 @@ case "$MODE" in
   perimeter) run_perimeter ;;
   ladder)    run_ladder ;;
   memscale)  run_memscale ;;
+  compare)   run_ladder; run_memscale ;;
   all)       run_soak; run_perimeter ;;
   # La campagne complète, dans l'ordre où les phases doivent tomber : le soak en
   # premier (c'est lui qui exige l'état le plus reposé), puis l'échelle, puis la
   # courbe mémoire, et le périmètre en dernier — il est le seul dont le résultat
   # ne dépend pas de l'état thermique ni de la mémoire de la machine.
   full)      run_soak; run_ladder; run_memscale; run_perimeter ;;
-  *) echo "usage: $0 [full|all|soak|ladder|memscale|perimeter]" >&2; exit 2 ;;
+  *) echo "usage: $0 [full|all|soak|ladder|memscale|compare|perimeter]" >&2; exit 2 ;;
 esac
+refused_connections
 
 # Ember, quand la pile le porte (docker-compose.client.yml) : son relevé suit la campagne et ne décide d'aucun chiffre.
 if grep -qx ecoshield-ember <<<"$(on_client docker ps --format '{{.Names}}')"; then

@@ -24,7 +24,11 @@ import sys
 CONTAINERS = ('ecoshield-gateway', 'ecoshield-legacy-fpm', 'ecoshield-legacy-nginx', 'ecoshield-redis',
               'ecoshield-postgres')
 GATEWAY = 'ecoshield-gateway'
-GATEWAY_ENV = ('WORKER_COUNT', 'PHP_NUM_THREADS', 'MAX_REQUESTS', 'ECOSHIELD_DIAGNOSTICS', 'APP_ENV')
+# Les réglages qui font le sujet : ceux de la passerelle, et la connexion du monolithe.
+RECORDED_ENV = {
+    GATEWAY: ('WORKER_COUNT', 'PHP_NUM_THREADS', 'MAX_REQUESTS', 'ECOSHIELD_DIAGNOSTICS', 'APP_ENV'),
+    'ecoshield-legacy-fpm': ('DB_PERSISTENT', 'FPM_MAX_CHILDREN'),
+}
 COMMIT_LABELS = ('io.waffle-commons.umbrella', 'org.opencontainers.image.revision')
 
 
@@ -93,8 +97,8 @@ def container(name: str) -> dict:
         'built_from': {label: labels[label] for label in COMMIT_LABELS if label in labels},
         'nano_cpus': limits.get('NanoCpus') or 0, 'memory_bytes': limits.get('Memory') or 0,
     }
-    if name == GATEWAY:
-        facts['env'] = {key: environment[key] for key in GATEWAY_ENV if key in environment}
+    if name in RECORDED_ENV:
+        facts['env'] = {key: environment[key] for key in RECORDED_ENV[name] if key in environment}
     return facts
 
 

@@ -3,6 +3,7 @@
   * deux machines : la charge part d'ici, et tout ce qui touche Docker passe par SSH, chez le client ;
   * une série ne se réécrit pas, et un voisin bruyant arrête la campagne avant la première mesure ;
   * un seuil franchi est un résultat, un k6 en échec arrête tout, et aucun relevé ne survit à la campagne ;
+  * le monolithe se compare seul, et la campagne dit s'il garde sa connexion PostgreSQL ouverte ;
   * une marche qui n'a pas tenu son débit accuse le sujet, ou le générateur, sur le processeur relevé.
 
     python3 bench/tests/test_perf.py
@@ -46,6 +47,10 @@ elif name == 'docker' and argv[0] == 'ps':
     print(os.environ.get('STUB_CONTAINERS', 'ecoshield-gateway\necoshield-legacy-fpm'))
 elif name == 'docker' and argv[0] == 'stats':
     print('12.5MiB / 1GiB')
+elif name == 'docker' and 'psql' in argv:
+    print(os.environ.get('STUB_CONNECTIONS', ''))
+elif name == 'docker' and argv[0] == 'logs':
+    print(os.environ.get('STUB_LOGS', '{}'))
 elif name == 'docker':
     print('{}')
 elif name == 'nc':
@@ -123,6 +128,25 @@ class CampaignTest(unittest.TestCase):
         self.assertNotEqual([], self.calls('curl'))
         for _, argv in self.calls('curl'):
             self.assertIn('Host: localhost', argv)
+
+    def test_the_monolith_compares_alone_and_its_connections_are_counted(self) -> None:
+        refused = 'FATAL:  sorry, too many clients already'
+        done = self.campaign('compare', CLIENT='ubuntu@10.0.0.10', TARGET='http://10.0.0.10:8099',
+                             LADDER_WORKLOADS='legacydb', MEMSCALE_SUBJECTS='legacydb', VUS_STEPS='8,16',
+                             STUB_CONNECTIONS='64,100', STUB_LOGS=f'{refused}\nLOG:  checkpoint\n{refused}')
+        self.assertEqual(0, done.returncode, done.stderr)
+        scenarios = [argv[-1].rsplit('/', 1)[1] for _, argv in self.calls('k6')
+                     if argv[-1].startswith('bench/k6/scenarios/')]
+        self.assertEqual(['ladder.js', 'memscale.js', 'memscale.js'], scenarios)
+        self.assertEqual({'client'}, {side for side, _ in self.calls('docker')})
+        self.assertEqual(['phase,open,max', 'ladder-legacydb,64,100', 'memscale-legacydb-c8,64,100',
+                          'memscale-legacydb-c16,64,100', 'refused,2,'],
+                         (self.out / 'perf-connections.csv').read_text().splitlines())
+
+    def test_a_base_elsewhere_leaves_no_connection_record(self) -> None:
+        done = self.campaign('compare', LADDER_WORKLOADS='legacydb', MEMSCALE_SUBJECTS='legacydb', VUS_STEPS='8')
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertFalse((self.out / 'perf-connections.csv').exists())
 
     def test_ember_s_record_follows_the_campaign_when_the_stack_has_one(self) -> None:
         for case, names in {'avec': 'ecoshield-gateway\necoshield-ember', 'sans': 'ecoshield-gateway'}.items():
@@ -241,6 +265,22 @@ class ReportTest(unittest.TestCase):
         self.assertIn('**16 workers** résidents + 4 ordinaires', page)
         self.assertIn('| `ecoshield-gateway` | sans borne · image `0123456789ab` · commits `cccccccccccc` |', page)
         self.assertIn('| `ecoshield-legacy-fpm` | 1 vCPU · 0.5 Gio · image `fedcba987654` |', page)
+
+    def test_the_topology_says_whether_the_monolith_keeps_its_connection(self) -> None:
+        for value, reading in {'0': 'une par requête', '1': 'gardée ouverte par chaque processus'}.items():
+            with self.subTest(value):
+                (self.out / 'perf-machine-client.json').write_text(json.dumps({'host': {}, 'containers': {
+                    'ecoshield-legacy-fpm': {'image_id': 'sha256:fedcba9876543210', 'env': {'DB_PERSISTENT': value}}}}))
+                self.assertRegex(self.rendered(), rf'\| Connexion PostgreSQL du monolithe \| [^|]*{reading}[^|]*\|')
+
+    def test_the_connections_are_read_against_the_server_s_limit(self) -> None:
+        record = self.out / 'perf-connections.csv'
+        record.write_text('phase,open,max\nladder-legacydb,64,100\nmemscale-legacydb-c64,80,100\nrefused,0,\n')
+        page = self.rendered()
+        self.assertIn('| `memscale-legacydb-c64` | 80 | 100 |', page)
+        self.assertIn('Aucune connexion refusée', page)
+        record.write_text('phase,open,max\nladder-legacydb,100,100\nrefused,7,\n')
+        self.assertIn('**7 connexions refusées**', self.rendered())
 
     def write_ladder(self, metrics: dict, steps: list[dict]) -> None:
         (self.out / 'perf-ladder-dbread.json').write_text(json.dumps({

@@ -80,7 +80,10 @@ services:
       DB_PASSWORD: 'bench'
       # Taille du pool par worker. Deux workers x 4 connexions = 8 au plus, très
       # en dessous des 100 connexions par défaut de PostgreSQL : le banc ne doit
-      # jamais mesurer une file d'attente côté serveur de base.
+      # jamais mesurer une file d'attente côté serveur de base. Avec les 16 workers
+      # de docker-compose.client.yml, le plafond devient 64, et le monolithe en ajoute
+      # une par processus : perf-run.sh relève celles qui sont ouvertes, et celles que
+      # la base a refusées.
       DB_POOL_SIZE: '4'
     depends_on:
       - bench-postgres

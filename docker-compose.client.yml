@@ -21,7 +21,9 @@
 # Une seule variable par campagne comparée, sans autre fichier :
 #   - les bornes : `GATEWAY_CPUS=1 GATEWAY_MEMORY=512m LEGACY_CPUS=1 LEGACY_MEMORY=512m` (0 = sans borne) ;
 #   - la base sur sa propre machine : `DB_BIND=10.0.0.30 … up -d bench-postgres` là-bas, puis ici
-#     `DB_HOST=10.0.0.30 … up -d --no-deps gateway legacy-fpm legacy-nginx redis`.
+#     `DB_HOST=10.0.0.30 … up -d --no-deps gateway legacy-fpm legacy-nginx redis` ;
+#   - le monolithe qui garde sa connexion PostgreSQL ouverte : `LEGACY_DB_PERSISTENT=1 … up -d --no-deps legacy-fpm`,
+#     puis `LADDER_WORKLOADS=legacydb MEMSCALE_SUBJECTS=legacydb … bench/scripts/perf-run.sh compare`.
 services:
   gateway:
     image: '${GATEWAY_IMAGE:?set GATEWAY_IMAGE to the image built by bin/export-image.sh}'

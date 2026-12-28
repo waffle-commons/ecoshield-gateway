@@ -20,3 +20,8 @@ doctrine:
         password: '%env(DB_PASSWORD)%'
         charset: utf8
         server_version: '17'
+        # Une connexion par requête, le réglage par défaut : absente ou à 0, la
+        # variable n'y change rien. `DB_PERSISTENT=1` la garde ouverte dans chaque
+        # processus PHP-FPM, le réglage qu'un exploitant choisirait : la campagne le
+        # mesure à part (bench/scripts/perf-run.sh compare).
+        persistent: '%env(bool:default::DB_PERSISTENT)%'

@@ -318,7 +318,34 @@ def topology(out: pathlib.Path) -> None:
         print(f"| `{name}` | {bounds} · image `{(facts.get('image_id') or '')[7:19]}`{' · commits ' + commits if commits else ''} |")
     gateway = ((client.get("containers") or {}).get("ecoshield-gateway") or {}).get("env") or {}
     print(f"| `MAX_REQUESTS` | {gateway.get('MAX_REQUESTS')} (au-dessus du total du run : aucun recyclage ne cache une fuite) |")
+    monolith = ((client.get("containers") or {}).get("ecoshield-legacy-fpm") or {}).get("env") or {}
+    if "DB_PERSISTENT" in monolith:
+        kept = monolith["DB_PERSISTENT"] in ("1", "true")
+        print(f"| Connexion PostgreSQL du monolithe | "
+              f"{'gardée ouverte par chaque processus (`DB_PERSISTENT=1`)' if kept else 'une par requête, le réglage par défaut'} |")
     print()
+
+
+def connections(out: pathlib.Path) -> None:
+    """Les connexions PostgreSQL ouvertes au bout de chaque phase, et celles que la base a refusées."""
+    path = out / "perf-connections.csv"
+    if not path.is_file():
+        return
+    rows = [line.split(",") for line in path.read_text().splitlines()[1:]]
+    print("## Connexions PostgreSQL\n")
+    print("| Au bout de | ouvertes | limite du serveur |")
+    print("|---|---:|---:|")
+    for phase, opened, limit in rows:
+        if phase != "refused":
+            print(f"| `{phase}` | {opened} | {limit} |")
+    refused = next((int(count) for phase, count, _ in rows if phase == "refused"), None)
+    if refused:
+        print(f"\n**{refused} connexions refusées** (« too many clients already ») : les échecs de ces phases sont ceux de "
+              "la base, pas du sujet.\n")
+    elif refused == 0:
+        print("\nAucune connexion refusée par la base.\n")
+    else:
+        print()
 
 
 def main(directory: str) -> int:
@@ -728,6 +755,9 @@ def main(directory: str) -> int:
                     f"indéfiniment. C'est à partir de ce seuil, et pas avant, qu'un "
                     f"argument d'économie mémoire est défendable.\n"
                 )
+
+    # --- base de données ---------------------------------------------------
+    connections(out)
 
     # --- périmètre ---------------------------------------------------------
     perim_path = out / "perf-perimeter.json"
