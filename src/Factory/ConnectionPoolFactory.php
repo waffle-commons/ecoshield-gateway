@@ -31,29 +31,57 @@ use Waffle\Commons\Data\Connection\PDOConnectionPool;
  * ouverte, est sondée avant d'être redistribuée, et reconnectée de façon
  * transparente si le serveur l'a fermée entre-temps. C'est exactement le coût
  * que PHP-FPM repaie à chaque requête.
+ *
+ * ## Bornée dans le temps
+ *
+ * Une base figée ne doit pas arrêter la passerelle : quand une connexion ne s'ouvre
+ * pas, qu'une requête ne rend pas la main ou que le réseau n'acquitte plus rien,
+ * l'appel échoue dans son délai et la route reprise répond 503, au lieu de garder
+ * un worker. Les valeurs par défaut sont celles du squelette du framework.
  */
 final class ConnectionPoolFactory
 {
     /** Fenêtre de fraîcheur par défaut de la sonde, en millisecondes (squelette : 500). */
     private const int DEFAULT_PING_FRESHNESS_MS = 500;
 
+    /** Délai d'ouverture d'une connexion, en secondes : le minimum que libpq applique (PDO attend sinon 30 s). */
+    private const int DEFAULT_CONNECT_TIMEOUT = 2;
+
+    /** Durée maximale d'une requête SQL, en millisecondes. */
+    private const int DEFAULT_STATEMENT_TIMEOUT_MS = 5000;
+
+    /** Délai d'acquittement d'un paquet envoyé à la base, en millisecondes. */
+    private const int DEFAULT_TCP_USER_TIMEOUT_MS = 5000;
+
+    /** Une connexion inactive dont le pair a disparu est déclarée morte en 5 + 3 × 2 = 11 s environ. */
+    private const string KEEPALIVES = ';keepalives=1;keepalives_idle=5;keepalives_interval=2;keepalives_count=3';
+
+    /** Le pilote de l'image, le seul dont les délais de session et de réseau se règlent ici. */
+    private const string POSTGRESQL = 'pgsql';
+
     public static function create(ConfigInterface $config): PDOConnectionPool
     {
-        $driver = $config->getString('waffle.database.driver') ?? 'pgsql';
-        $host = $config->getString('waffle.database.host') ?? '';
-        $port = $config->getString('waffle.database.port') ?? '5432';
-        $database = $config->getString('waffle.database.database') ?? '';
+        $dsn = self::dsn($config);
         $username = $config->getString('waffle.database.username') ?? '';
         $password = $config->getString('waffle.database.password') ?? '';
-
-        $dsn = sprintf('%s:host=%s;port=%s;dbname=%s', $driver, $host, $port, $database);
+        $options = [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_TIMEOUT =>
+                self::resolveInt($config, 'waffle.database.connect_timeout', 1) ?? self::DEFAULT_CONNECT_TIMEOUT,
+        ];
+        $session = self::sessionSql($config);
 
         // Fabrique sans état, rejouée par le pool à chaque ouverture. Elle n'est
         // PAS appelée ici : tant que personne n'emprunte de connexion, aucune
         // socket n'est ouverte et une configuration absente reste sans effet.
-        $factory = static fn(): PDO => new PDO($dsn, $username, $password, [
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-        ]);
+        $factory = static function () use ($dsn, $username, $password, $options, $session): PDO {
+            $pdo = new PDO($dsn, $username, $password, $options);
+            if ($session !== null) {
+                $pdo->exec($session);
+            }
+
+            return $pdo;
+        };
         $freshness = self::resolvePingFreshness($config);
         $size = self::resolvePoolSize($config);
 
@@ -67,6 +95,53 @@ final class ConnectionPoolFactory
                 pingQuery: 'SELECT 1',
                 pingFreshnessMs: $freshness,
             );
+    }
+
+    /**
+     * Le DSN de `waffle.database.*`. PDO passe celui de PostgreSQL tel quel à libpq : il
+     * porte donc aussi les délais réseau du client, les keepalives et `tcp_user_timeout`
+     * (`waffle.database.tcp_user_timeout_ms`, 0 le coupe).
+     */
+    public static function dsn(ConfigInterface $config): string
+    {
+        $driver = self::driver($config);
+        $dsn = sprintf(
+            '%s:host=%s;port=%s;dbname=%s',
+            $driver,
+            $config->getString('waffle.database.host') ?? '',
+            $config->getString('waffle.database.port') ?? '5432',
+            $config->getString('waffle.database.database') ?? '',
+        );
+        if ($driver !== self::POSTGRESQL) {
+            return $dsn;
+        }
+
+        $acknowledgement =
+            self::resolveInt($config, 'waffle.database.tcp_user_timeout_ms', 0) ?? self::DEFAULT_TCP_USER_TIMEOUT_MS;
+
+        return (
+            $dsn . self::KEEPALIVES . ($acknowledgement > 0 ? sprintf(';tcp_user_timeout=%d', $acknowledgement) : '')
+        );
+    }
+
+    /**
+     * Ce qu'une connexion neuve exécute d'abord : la borne de durée de ses requêtes
+     * (`waffle.database.statement_timeout_ms`). Null quand elle est coupée (0), ou pour
+     * un pilote que l'image n'embarque pas.
+     */
+    public static function sessionSql(ConfigInterface $config): ?string
+    {
+        $duration =
+            self::resolveInt($config, 'waffle.database.statement_timeout_ms', 0) ?? self::DEFAULT_STATEMENT_TIMEOUT_MS;
+
+        return $duration > 0 && self::driver($config) === self::POSTGRESQL
+            ? sprintf('SET statement_timeout = %d', $duration)
+            : null;
+    }
+
+    private static function driver(ConfigInterface $config): string
+    {
+        return $config->getString('waffle.database.driver') ?? self::POSTGRESQL;
     }
 
     /**

@@ -6,9 +6,12 @@ namespace AppTests\Factory;
 
 use App\Factory\ConnectionPoolFactory;
 use AppTests\Helper\StubConfig;
+use PDO;
+use PDOException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Waffle\Commons\Contracts\Data\Exception\DatabaseExceptionInterface;
 use Waffle\Commons\Data\Connection\PDOConnectionPool;
 
 /**
@@ -104,5 +107,106 @@ final class ConnectionPoolFactoryTest extends TestCase
         self::assertSame(250, ConnectionPoolFactory::resolvePingFreshness(new StubConfig([
             'waffle.database.ping_freshness_ms' => '250',
         ])));
+    }
+
+    /**
+     * Les délais réseau de libpq voyagent dans le DSN : les keepalives déclarent
+     * morte une connexion inactive dont le pair a disparu (11 s environ), et
+     * `tcp_user_timeout` borne une requête envoyée que la base n'acquitte plus.
+     */
+    #[Test]
+    public function the_postgresql_dsn_carries_the_network_timeouts(): void
+    {
+        self::assertSame('pgsql:host=db;port=5432;dbname=bench;keepalives=1;keepalives_idle=5;keepalives_interval=2;'
+        . 'keepalives_count=3;tcp_user_timeout=5000', ConnectionPoolFactory::dsn(new StubConfig([
+            'waffle.database.host' => 'db',
+            'waffle.database.database' => 'bench',
+        ])));
+        self::assertStringEndsWith(';tcp_user_timeout=12000', ConnectionPoolFactory::dsn(new StubConfig([
+            'waffle.database.tcp_user_timeout_ms' => '12000',
+        ])));
+        // 0 la coupe ; les keepalives restent.
+        self::assertStringEndsWith(';keepalives_count=3', ConnectionPoolFactory::dsn(new StubConfig([
+            'waffle.database.tcp_user_timeout_ms' => '0',
+        ])));
+        // Ces mots-clés sont ceux de libpq : un autre pilote ne les reçoit pas.
+        self::assertSame('mysql:host=db;port=3306;dbname=bench', ConnectionPoolFactory::dsn(new StubConfig([
+            'waffle.database.driver' => 'mysql',
+            'waffle.database.host' => 'db',
+            'waffle.database.port' => '3306',
+            'waffle.database.database' => 'bench',
+        ])));
+    }
+
+    /**
+     * libpq refuse une option inconnue (« invalid connection option ») avant toute
+     * tentative réseau. Ici la tentative a lieu, et le port 1 la refuse : le DSN est
+     * donc accepté tel quel.
+     */
+    #[Test]
+    public function libpq_accepts_the_network_timeouts(): void
+    {
+        $dsn = ConnectionPoolFactory::dsn(new StubConfig([
+            'waffle.database.host' => '127.0.0.1',
+            'waffle.database.port' => '1',
+        ]));
+
+        try {
+            new PDO($dsn, 'bench', '', [PDO::ATTR_TIMEOUT => 1]);
+            self::fail('Le port 1 ne doit rien accepter.');
+        } catch (PDOException $refused) {
+            self::assertStringNotContainsString('invalid connection option', $refused->getMessage());
+            self::assertStringContainsString('port 1 failed', $refused->getMessage());
+        }
+    }
+
+    #[Test]
+    public function each_new_connection_bounds_the_duration_of_its_statements(): void
+    {
+        self::assertSame('SET statement_timeout = 5000', ConnectionPoolFactory::sessionSql(new StubConfig()));
+        self::assertSame('SET statement_timeout = 250', ConnectionPoolFactory::sessionSql(new StubConfig([
+            'waffle.database.statement_timeout_ms' => '250',
+        ])));
+        // 0 coupe la limite ; une valeur fautive retombe sur le défaut.
+        self::assertNull(ConnectionPoolFactory::sessionSql(new StubConfig([
+            'waffle.database.statement_timeout_ms' => '0',
+        ])));
+        self::assertSame('SET statement_timeout = 5000', ConnectionPoolFactory::sessionSql(new StubConfig([
+            'waffle.database.statement_timeout_ms' => 'cinq secondes',
+        ])));
+        self::assertNull(ConnectionPoolFactory::sessionSql(new StubConfig(['waffle.database.driver' => 'mysql'])));
+    }
+
+    /**
+     * Une base qui accepte la connexion et ne répond plus (figée, réseau à moitié
+     * coupé) fait échouer l'emprunt dans le délai, au lieu de garder le worker 30 s,
+     * le défaut de PDO. Le serveur de ce test n'accepte jamais : le noyau termine la
+     * poignée de main TCP à sa place, et libpq attend une réponse qui ne vient pas.
+     */
+    #[Test]
+    public function a_database_that_never_answers_fails_within_the_connect_timeout(): void
+    {
+        $silent = stream_socket_server('tcp://127.0.0.1:0');
+        self::assertIsResource($silent);
+        $address = stream_socket_get_name($silent, remote: false);
+        self::assertIsString($address);
+
+        $pool = ConnectionPoolFactory::create(new StubConfig([
+            'waffle.database.host' => '127.0.0.1',
+            'waffle.database.port' => mb_substr($address, mb_strlen('127.0.0.1:')),
+            'waffle.database.database' => 'bench',
+            'waffle.database.username' => 'bench',
+            'waffle.database.connect_timeout' => '2',
+        ]));
+        $started = hrtime(true);
+
+        try {
+            $pool->acquire();
+            self::fail('Une base muette ne peut pas prêter de connexion.');
+        } catch (DatabaseExceptionInterface) {
+            self::assertLessThan(5.0, (hrtime(true) - $started) / 1_000_000_000);
+        } finally {
+            fclose($silent);
+        }
     }
 }

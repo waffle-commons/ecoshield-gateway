@@ -147,6 +147,10 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
   acceptée, et le message ne reprend jamais le DSN.
 - **La taille du pool PDO n'est passée que réglée** (`DB_POOL_SIZE`) : absente ou fautive, le pool garde son
   propre défaut, que la passerelle ne recopie plus.
+- **Une base qui ne répond plus ne garde plus un worker** : la route reprise rend 503 quand une connexion ne
+  s'ouvre pas en 2 s (`DB_CONNECT_TIMEOUT` ; PDO attendait 30 s), quand une requête dépasse 5 s
+  (`DB_STATEMENT_TIMEOUT_MS`) ou quand la base n'acquitte plus un envoi pendant 5 s
+  (`DB_TCP_USER_TIMEOUT_MS`). Une reprise dont une requête légitime dure plus longtemps relève la valeur.
 - **Le Shield se répartit autour de `ResponseCache`** : `CachePolicy` (ce qui se mutualise), `CacheKey`
   (ce que la clé distingue), `CachedEntry` (la forme d'une entrée, seule vérification d'une valeur
   relue) et `CacheVerdict` (l'en-tête `X-EcoShield-Cache`). `store()` porte `#[\NoDiscard]` : son

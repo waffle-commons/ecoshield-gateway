@@ -293,7 +293,8 @@ Le déploiement passe par l'environnement (voir [`.env.example`](./.env.example)
 `UPSTREAM_URL` (le monolithe à protéger), `CACHE_ADAPTER` et `REDIS_DSN` (Shield, disjoncteur et
 limiteur), `TRUSTED_PROXIES` (les proxys devant la passerelle : **à renseigner derrière un
 répartiteur de charge**, sinon tous les clients partagent un seau), `WORKER_COUNT`, `MAX_REQUESTS`,
-et pour la route reprise `DB_*` et `DB_PING_FRESHNESS_MS`.
+et pour la route reprise `DB_*`, dont `DB_PING_FRESHNESS_MS` et les délais d'une base qui ne répond
+plus (`DB_CONNECT_TIMEOUT`, `DB_STATEMENT_TIMEOUT_MS`, `DB_TCP_USER_TIMEOUT_MS`).
 
 Le monolithe reçoit dans `X-Forwarded-For` l'adresse du pair que la passerelle a vu, précédée de la
 chaîne reçue **seulement** quand ce pair est l'un des `TRUSTED_PROXIES` ; d'un autre pair, la chaîne
