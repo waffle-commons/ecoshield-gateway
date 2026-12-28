@@ -303,7 +303,8 @@ CLIENT=ubuntu@10.0.0.10 TARGET=http://10.0.0.10:8099 LEGACY_TARGET=http://10.0.0
 ```
 
 Le rapport lit le processeur des deux machines à chaque marche de l'échelle : une marche où le générateur dépasse
-80 % ne dit rien de la passerelle, et il l'écrit.
+80 % ne dit rien de la passerelle, et il l'écrit. [Ember](https://github.com/alexandre-daubois/ember) consigne en
+plus l'état des threads de FrankenPHP toutes les 5 secondes (`perf-ember.jsonl`), pour expliquer une marche.
 
 L'endurance, 72 heures puis quatre semaines, a sa propre pile et son propre outil :
 [`bench/soak/README.md`](./bench/soak/README.md).
@@ -375,8 +376,8 @@ containers:
       preStop: { exec: { command: ['sh', '-c', 'touch /tmp/waffle-draining && sleep 5'] } }
 ```
 
-**Quand le monolithe tombe.** Le circuit s'ouvre quand la moitié des appels échoue sur 10 secondes
-(`waffle.http_client.breaker.*`). Les routes relayées répondent alors 503 tout de suite, les routes reprises
+**Quand le monolithe tombe.** Le circuit s'ouvre après dix échecs d'affilée, ou quand la moitié des appels échoue
+sur 10 secondes (`waffle.http_client.breaker.*`). Les routes relayées répondent alors 503 tout de suite, les routes reprises
 continuent, et le Shield sert chaque réponse jusqu'à la fin de sa durée de vie. Jusqu'à cette ouverture, chaque
 requête relayée garde un worker pendant qu'elle attend, et ce sont ces workers qui manquent aux routes reprises.
 Mesuré sur un portable, avec deux instances de 16 workers et une requête sur dix relayée :
@@ -384,8 +385,8 @@ Mesuré sur un portable, avec deux instances de 16 workers et une requête sur d
 | Panne | Débit | Routes reprises en échec | Routes reprises au-delà de 0,5 s |
 |---|---|---|---|
 | Machine arrêtée (3 essais) | 200 req/s | aucune | aucune |
-| Machine arrêtée (2 essais) | 400 req/s | aucune | 21 et 231, pendant 2,5 s au plus |
-| Monolithe **figé**, qui accepte la connexion et se tait (1 essai) | 200 req/s | 731, pendant 10 s | 165 |
+| Machine arrêtée (3 essais) | 400 req/s | aucune | aucune |
+| Monolithe **figé**, qui accepte la connexion et se tait (2 essais) | 200 req/s | 795 à chaque essai, pendant 10 s | 162 et 149 |
 
 - **Un monolithe figé coûte plus cher**, parce que chaque worker qui l'attend est pris jusqu'à `total_timeout_ms`
   (10 s) : le circuit ne s'ouvre qu'aux premiers délais dépassés. Ramener ce délai à la durée de la page la plus

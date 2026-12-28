@@ -53,9 +53,9 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 - **La campagne de mesure sur deux machines** : `CLIENT=utilisateur@machine bench/scripts/perf-run.sh full` charge la
   pile depuis une autre machine et relève la première par SSH. `docker-compose.client.yml` y lance les images déjà
   construites, sans borne de processeur ni de mémoire, avec le pool livré. Chaque marche de l'échelle a sa
-  préchauffe, exclue des chiffres, et le processeur des deux machines : le rapport y lit laquelle a cédé. Une
-  campagne écrit dans son propre dossier et n'en réécrit jamais une. Les outils ont leurs tests, en CI
-  (`bench/tests/`).
+  préchauffe, exclue des chiffres, et le processeur des deux machines : le rapport y lit laquelle a cédé. Ember y
+  consigne l'état des threads de FrankenPHP. Une campagne écrit dans son propre dossier et n'en réécrit jamais une.
+  Les outils ont leurs tests, en CI (`bench/tests/`).
 - **`FPM_MAX_CHILDREN`** règle le nombre d'enfants PHP-FPM du monolithe de démonstration (64 par défaut).
 - **L'image de production sur un framework non publié** (D1 a) : l'étage `builder-export` du
   `docker/Dockerfile` installe les paquets `waffle-commons` depuis un export propre du monorepo (les commits
@@ -186,9 +186,10 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
   base figée qui acquitte encore les paquets reste sans borne : `SECURITY.md` donne la mesure et le remède.
 - **Une machine arrêtée n'emporte plus les routes reprises avec elle.** Chaque requête relayée garde un worker
   jusqu'à l'ouverture du circuit : à 200 requêtes par seconde sur deux instances de 16 workers, un monolithe arrêté
-  les gardait tous pendant 12 s. Le disjoncteur juge maintenant sur 10 secondes au lieu de 60, et la connexion au
-  monolithe a 250 ms au lieu d'une seconde. Dans la même mesure, aucune route reprise n'échoue plus ; à 400 requêtes
-  par seconde non plus, 231 au pire dépassant 0,5 s. Un monolithe distant demande un `connect_timeout_ms` plus long.
+  les gardait tous pendant 12 s. Le circuit s'ouvre maintenant après dix échecs d'affilée (`waffle-commons/data`), le
+  disjoncteur juge sur 10 secondes au lieu de 60, et la connexion au monolithe a 250 ms au lieu d'une seconde. Dans la
+  même mesure, à 200 comme à 400 requêtes par seconde, aucune route reprise n'échoue ni ne dépasse 0,5 s. Un monolithe
+  distant demande un `connect_timeout_ms` plus long.
 - **Un transfert qui a épuisé ses 10 secondes n'est plus repris** (`budget_ms` : 10 000 au lieu de 15 000) : il gardait
   son worker dix secondes de plus. Un monolithe figé, qui accepte la connexion et se tait, fait encore échouer les
   routes reprises pendant 10 s, au lieu de 23 : le `README.md` dit pourquoi, et quels délais régler.

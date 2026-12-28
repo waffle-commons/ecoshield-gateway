@@ -124,6 +124,16 @@ class CampaignTest(unittest.TestCase):
         for _, argv in self.calls('curl'):
             self.assertIn('Host: localhost', argv)
 
+    def test_ember_s_record_follows_the_campaign_when_the_stack_has_one(self) -> None:
+        for case, names in {'avec': 'ecoshield-gateway\necoshield-ember', 'sans': 'ecoshield-gateway'}.items():
+            with self.subTest(case):
+                out = self.root / case
+                done = self.campaign('soak', CLIENT='ubuntu@10.0.0.10', TARGET='http://10.0.0.10:8099',
+                                     STUB_CONTAINERS=names, OUT=str(out))
+                self.assertEqual(0, done.returncode, done.stderr)
+                self.assertEqual(case == 'avec', (out / 'perf-ember.jsonl').exists())
+        self.assertIn(('client', ['logs', 'ecoshield-ember']), self.calls('docker'))
+
     def test_a_series_is_never_overwritten(self) -> None:
         self.out.mkdir()
         (self.out / 'perf-soak.json').write_text('{}')

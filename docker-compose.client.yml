@@ -34,6 +34,24 @@ services:
       PHP_NUM_THREADS: '${PHP_NUM_THREADS:-4}'
       DB_HOST: '${DB_HOST:-bench-postgres}'
 
+  # Ember consigne l'état de chaque thread de FrankenPHP dans les journaux de son conteneur, que perf-run.sh recopie
+  # avec la campagne : il explique une marche, il ne décide d'aucun chiffre. La file d'attente lui manque : elle
+  # demanderait l'option `metrics` de Caddy, et la pile mesurée ne serait plus celle qu'on livre. Consigner ne change
+  # rien à la passerelle ; son écran interactif, si : il active les journaux d'accès, ce qui redémarre tous les
+  # workers. Ne jamais l'ouvrir ici.
+  ember:
+    image: alexandredaubois/ember:1.7.2@sha256:07ebae71fe6bbf51fb9fff3dd952ce5d43e18159a459a5558ac7668921a18229
+    container_name: ecoshield-ember
+    command: ['--json', '--interval', '${EMBER_INTERVAL:-5s}']
+    network_mode: 'service:gateway'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    restart: 'no'
+    logging:
+      driver: json-file
+      options: { max-size: '50m', max-file: '5' }
+
   legacy-fpm:
     image: '${LEGACY_IMAGE:?set LEGACY_IMAGE to the image built by bench/legacy-symfony/image.sh}'
     pull_policy: never

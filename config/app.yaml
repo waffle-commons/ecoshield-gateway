@@ -140,8 +140,9 @@ waffle:
       max_delay_ms: 2000
       budget_ms: 10000
     # Disjoncteur de l'amont, état partagé dans Redis par tous les workers et
-    # toutes les instances : il s'ouvre quand `failure_rate_percent` % des appels
-    # échouent (réseau, ou 502, 503 et 504) sur `window_seconds`, à partir de
+    # toutes les instances : il s'ouvre après dix échecs d'affilée (`minimum_calls`
+    # s'il est plus haut), ou quand `failure_rate_percent` % des appels échouent
+    # (réseau, ou 502, 503 et 504) sur `window_seconds`, à partir de
     # `minimum_calls` appels. Un 500 est une erreur de l'application, pas une panne
     # de l'amont : un client qui en provoque n'ouvre pas le circuit pour les
     # autres. Ouvert, la passerelle répond 503 sans appeler le monolithe ; après
@@ -152,8 +153,8 @@ waffle:
     # disjoncteur hors bornes fait échouer le démarrage.
     #
     # La fenêtre est fixe, et les appels sains d'avant la panne y comptent : plus elle
-    # est longue, plus un monolithe qui tombe sous charge garde de workers avant que
-    # la moitié des appels n'ait échoué. Elle a pourtant un plancher. Un monolithe
+    # est longue, plus un monolithe qui ne répond qu'une fois sur deux garde de workers
+    # avant l'ouverture. Elle a pourtant un plancher. Un monolithe
     # figé, qui accepte la connexion et se tait, ne donne qu'un échec par worker et
     # par `total_timeout_ms` : le circuit ne s'ouvre jamais si `window_seconds` est
     # plus court que ce délai, ou si `minimum_calls` dépasse le nombre de workers,

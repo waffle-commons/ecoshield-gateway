@@ -378,6 +378,12 @@ case "$MODE" in
   *) echo "usage: $0 [full|all|soak|ladder|memscale|perimeter]" >&2; exit 2 ;;
 esac
 
+# Ember, quand la pile le porte (docker-compose.client.yml) : son relevé suit la campagne et ne décide d'aucun chiffre.
+if grep -qx ecoshield-ember <<<"$(on_client docker ps --format '{{.Names}}')"; then
+  on_client docker logs ecoshield-ember > "$OUT/perf-ember.jsonl" 2>/dev/null \
+    || echo '  Ember : relevé non récupéré' >&2
+fi
+
 say 'analyse'
 python3 -I bench/scripts/perf-report.py "$OUT" > "$OUT/PERF-REPORT.md"
 echo "  rapport -> $OUT/PERF-REPORT.md"
