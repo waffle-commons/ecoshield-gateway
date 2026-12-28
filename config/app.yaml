@@ -142,11 +142,18 @@ waffle:
     # Bornes du contrat : 1 à 100 % d'échecs, 1 à 3600 s de fenêtre et de
     # refroidissement, au moins 1 appel, 1 à 10 appels d'essai ; actif, un
     # disjoncteur hors bornes fait échouer le démarrage.
+    #
+    # La fenêtre est courte à dessein. Elle est fixe, et les appels sains d'avant
+    # la panne y comptent : à 60 s, le défaut du contrat, un monolithe arrêté sous
+    # charge gardait tous les workers en attente pendant 12 s, et les routes
+    # reprises échouaient avec lui. À 10 s, aucune n'échoue. Un monolithe figé, qui
+    # accepte la connexion et se tait, garde ses workers jusqu'à `total_timeout_ms` :
+    # c'est ce délai qui borne alors la coupure (README.md, « Exploitation »).
     breaker:
       enabled: true
       failure_rate_percent: 50
       minimum_calls: 10
-      window_seconds: 60
+      window_seconds: 10
       cool_down_seconds: 30
       half_open_trials: 1
       redis_dsn: '%env(REDIS_DSN)%'

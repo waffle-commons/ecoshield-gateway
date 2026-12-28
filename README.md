@@ -268,17 +268,42 @@ bench/legacy-symfony/bootstrap.sh
 docker compose -f docker-compose.yml -f docker-compose.perf.yml \
                -f docker-compose.symfony.yml up -d --build
 
-# Campagne complète : endurance + échelle + courbe mémoire + périmètre (~55 min)
+# Campagne complète : endurance + échelle + courbe mémoire + périmètre (~60 min)
 bench/scripts/perf-run.sh full
 
-# La campagne publiée (~3 h 50). `caffeinate` empêche la veille de l'hôte de
+# La même, sur une fenêtre de 3 h (~4 h). `caffeinate` empêche la veille de l'hôte de
 # couper la fenêtre — c'est ce qui avait invalidé la campagne de 3 h précédente.
 DURATION=3h caffeinate -i bench/scripts/perf-run.sh full
 ```
 
+Chaque campagne écrit dans son dossier, `bench/results/<date>/`, et le script refuse d'en réécrire une.
+
 k6 doit être installé **sur l'hôte** (`brew install k6`) : le lancer dans un conteneur sur macOS
 ferait repasser la charge par la pile réseau de la VM, c'est-à-dire par le biais que ce harnais
 corrige.
+
+**Sur deux machines**, la pile est seule sur l'une, sans borne, comme chez un client qui loue un serveur ; k6
+tourne sur l'autre et la joint par le réseau privé. La machine mesurée ne construit rien :
+
+```bash
+# Sur le générateur : les deux images, depuis le code versionné, puis leur envoi
+bin/export-image.sh ~/export-passerelle
+bench/legacy-symfony/image.sh ~/export-monolithe
+docker save ecoshield-gateway:prod-export ecoshield-legacy:prod | ssh ubuntu@10.0.0.10 docker load
+
+# Sur la machine cliente : la pile, publiée sur son adresse privée
+GATEWAY_IMAGE=ecoshield-gateway:prod-export LEGACY_IMAGE=ecoshield-legacy:prod \
+GATEWAY_BIND=10.0.0.10 LEGACY_BIND=10.0.0.10 \
+docker compose -f docker-compose.yml -f docker-compose.perf.yml -f docker-compose.symfony.yml \
+               -f docker-compose.client.yml up -d
+
+# Sur le générateur : la campagne. Les relevés de la machine cliente passent par SSH
+CLIENT=ubuntu@10.0.0.10 TARGET=http://10.0.0.10:8099 LEGACY_TARGET=http://10.0.0.10:8098 \
+  DURATION=3h bench/scripts/perf-run.sh full
+```
+
+Le rapport lit le processeur des deux machines à chaque marche de l'échelle : une marche où le générateur dépasse
+80 % ne dit rien de la passerelle, et il l'écrit.
 
 L'endurance, 72 heures puis quatre semaines, a sa propre pile et son propre outil :
 [`bench/soak/README.md`](./bench/soak/README.md).
@@ -349,6 +374,15 @@ containers:
     lifecycle:
       preStop: { exec: { command: ['sh', '-c', 'touch /tmp/waffle-draining && sleep 5'] } }
 ```
+
+**Quand le monolithe tombe.** Le circuit s'ouvre quand la moitié des appels échoue sur 10 secondes
+(`waffle.http_client.breaker.*`). Les routes relayées répondent alors 503 tout de suite, les routes reprises
+continuent, et le Shield sert chaque réponse jusqu'à la fin de sa durée de vie. Mesuré sur un portable, deux
+instances de 16 workers sous 200 requêtes par seconde : monolithe arrêté pendant 25 s, aucune route reprise n'a
+échoué. Un monolithe **figé**, qui accepte la connexion et se tait, coûte plus cher. Chaque worker qui l'attend est
+pris jusqu'à `total_timeout_ms` (10 s), et le circuit ne s'ouvre qu'aux premiers délais dépassés : dans la même
+mesure, les routes reprises ont échoué pendant 6 à 8 s. Ramener ce délai à la durée de la page la plus lente du
+monolithe raccourcit d'autant la coupure.
 
 **Les métriques.** `/waffle-metrics` les donne au format Prometheus, pour toute l'instance : les
 compteurs vivent dans la mémoire partagée d'APCu, que tous les workers lisent. La page est fermée tant

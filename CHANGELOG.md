@@ -48,8 +48,15 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
   des paquets vient du `composer.json`, plus de la documentation.
 - **La pile d'endurance** (`bench/soak/`) : deux passerelles durcies comme en production derrière un
   répartiteur, le monolithe Symfony, Redis et PostgreSQL. L'outil du monorepo la conduit, avec ses pannes
-  (monolithe, Redis, base, connexions épuisées, redémarrage progressif). `bench/legacy-symfony/image.sh`
-  construit l'image du monolithe depuis le code commité.
+  (monolithe, Redis, base, connexions épuisées, redémarrage progressif), et signale toute requête qu'une panne ne
+  devait pas toucher. `bench/legacy-symfony/image.sh` construit l'image du monolithe depuis le code commité.
+- **La campagne de mesure sur deux machines** : `CLIENT=utilisateur@machine bench/scripts/perf-run.sh full` charge la
+  pile depuis une autre machine et relève la première par SSH. `docker-compose.client.yml` y lance les images déjà
+  construites, sans borne de processeur ni de mémoire, avec le pool livré. Chaque marche de l'échelle a sa
+  préchauffe, exclue des chiffres, et le processeur des deux machines : le rapport y lit laquelle a cédé. Une
+  campagne écrit dans son propre dossier et n'en réécrit jamais une. Les outils ont leurs tests, en CI
+  (`bench/tests/`).
+- **`FPM_MAX_CHILDREN`** règle le nombre d'enfants PHP-FPM du monolithe de démonstration (64 par défaut).
 - **L'image de production sur un framework non publié** (D1 a) : l'étage `builder-export` du
   `docker/Dockerfile` installe les paquets `waffle-commons` depuis un export propre du monorepo (les commits
   qu'il enregistre, exportés par son `bench/scripts/clean-export.py`), le reste depuis `composer.lock`. L'image
@@ -177,6 +184,11 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
   (`DB_STATEMENT_TIMEOUT_MS`) ou quand la base n'acquitte plus un envoi pendant 5 s
   (`DB_TCP_USER_TIMEOUT_MS`). Une reprise dont une requête légitime dure plus longtemps relève la valeur. Une
   base figée qui acquitte encore les paquets reste sans borne : `SECURITY.md` donne la mesure et le remède.
+- **Le disjoncteur juge sur 10 secondes, au lieu de 60** (`waffle.http_client.breaker.window_seconds`). Les appels
+  sains d'avant la panne comptent dans la fenêtre : un monolithe arrêté sous charge gardait tous les workers en
+  attente pendant 12 s, et les routes reprises échouaient avec lui. Dans la même mesure (deux instances de 16
+  workers, 200 requêtes par seconde), aucune n'échoue plus. Un monolithe figé les fait encore échouer pendant 6 à
+  8 s, au lieu de 23 : le `README.md` dit pourquoi, et quel délai régler.
 - **`SECURITY.md` et le `README.md` décrivent la garde SSRF telle qu'elle est** depuis la mise à niveau : active,
   et l'amont configuré est le seul hôte exempté. Ils la disaient encore absente. La table des versions
   supportées suit la `0.2.0`, publiée.
@@ -207,13 +219,15 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 
 ### Corrigé
 
+- **Le contrôle du cadrage des messages exige sa requête témoin** (`bench/scripts/perimeter-raw.sh`) : une passerelle
+  muette, ou un mauvais port, passait pour « aucun désync », puisque zéro réponse n'en est pas un.
 - **Le banc de mesure tourne de nouveau sur 4 threads PHP, 2 workers et 2 ordinaires** (GW-15) : depuis
   FrankenPHP 1.13, `num_threads` (`PHP_NUM_THREADS`) ne compte plus les workers, qui s'y ajoutent. La valeur 4
   de la campagne publiée (« 4 threads / 2 workers », vérifiée sur 1.12.2) faisait donc tourner 6 threads :
   `docker-compose.perf.yml` passe à 2. Le harnais relève désormais le pool qui tourne (`/frankenphp/threads` de
-  l'API d'admin) et non la configuration déclarée, au relevé préalable comme dans `perf-environment.json` et le
-  rapport. La production (16 workers et les 4 threads ordinaires du défaut, soit 20 threads) ne change pas ; un
-  test fige les deux piles.
+  l'API d'admin) et non la configuration déclarée, dans la fiche de la machine comme dans le rapport. La
+  production (16 workers et les 4 threads ordinaires du défaut, soit 20 threads) ne change pas ; un test fige les
+  deux piles.
 
 ### Vérifié
 
