@@ -26,5 +26,14 @@ autre chose que la passerelle au-delà de la boucle locale.
 Le laboratoire et le banc construisent son image depuis l'arbre de travail ; `image.sh` la construit
 depuis le code commité, pour la pile d'endurance (`bench/soak/README.md`).
 
+## Sa connexion à la base
+
+Il ouvre une connexion PostgreSQL à chaque requête, le réglage par défaut de Doctrine sous PHP-FPM. Avec
+`DB_PERSISTENT=1`, chaque processus garde la sienne ouverte d'une requête à l'autre : la même image, un autre
+sujet. La campagne mesure les deux, `LEGACY_DB_PERSISTENT` passant le réglage au compose
+(`docker-compose.client.yml`) ; le laboratoire et la pile d'endurance gardent le défaut.
+
+## Le mettre à jour
+
 Mettre le verrou à jour changerait le sujet mesuré : c'est une décision de banc, consignée avec la
 campagne qui la suit (`BENCHMARK_RESULTS.md`).

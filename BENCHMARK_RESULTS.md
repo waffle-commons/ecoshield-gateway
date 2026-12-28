@@ -31,6 +31,12 @@ partagera le silicium de son sujet.
 > `0.2.0` ; aucun chiffre de cette page n'est remesuré pour autant. La campagne de la `0.3.0` les
 > remplacera, et mesurera aussi la configuration de production.
 
+> **Une affirmation retirée (note de décembre 2026).** Cette page disait qu'un monolithe mieux réglé ne
+> rattraperait pas l'écart du §4.3. C'est faux : le monolithe mesuré ici ouvre une connexion PostgreSQL à
+> chaque requête, le réglage par défaut de PHP-FPM, et un monolithe qui garde la sienne ouverte
+> (`persistent: true` dans Doctrine) réduit nettement les écarts de latence et de débit sur cette lecture.
+> Les chiffres restent ceux de la campagne, avec cette condition. La `0.3.0` mesure les deux monolithes.
+
 ---
 
 ## 1. Verdict
@@ -110,7 +116,7 @@ Une latence sans la capacité déclarée des deux camps n'est pas reproductible.
 | Docker | 29.7.2 · VM 12 vCPU / 13.6 Gio |
 | Générateur | k6 v2.0.0 (darwin/amd64), **natif sur l'hôte, jamais conteneurisé** |
 | Passerelle | FrankenPHP 1.12.2, PHP 8.5.6 ZTS · **4 threads / 2 workers** · bornée **2 vCPU / 1 Gio** |
-| Monolithe | `php:8.3-fpm-alpine` + Nginx · borné 2 vCPU / 1 Gio · `pm.max_children = 64` |
+| Monolithe | `php:8.3-fpm-alpine` + Nginx · borné 2 vCPU / 1 Gio · `pm.max_children = 64` · une connexion PostgreSQL ouverte à chaque requête |
 | Cache | Redis 7 · borné 0.5 vCPU |
 | `MAX_REQUESTS` | **1 000 000** — voir §6, sans quoi la mesure d'endurance n'a aucun sens |
 
@@ -189,7 +195,8 @@ stable, pas un effondrement.
 Little qui sort des données : 128 ÷ 1 105 = 116 ms attendus contre 114.32
 observés. Un banc qui ne vérifierait pas cela pourrait publier du bruit.
 
-**Trois affirmations défendables :**
+**Trois affirmations défendables, contre un monolithe qui ouvre une connexion PostgreSQL à chaque
+requête :**
 
 - à charge égale (100 req/s), **5,2× moins de latence** — 3.82 contre 19.90 ms ;
 - **≥ 10× de débit** à concurrence égale, borne basse puisque la passerelle
@@ -199,10 +206,12 @@ observés. Un banc qui ne vérifierait pas cela pourrait publier du bruit.
 
 **Ce que cet écart mesure vraiment.** Pas seulement le coût du framework. Chaque
 processus PHP-FPM ouvre SA connexion PostgreSQL à chaque requête, là où le worker
-en réutilise une du pool. Ce coût de connexion pèse lourd dans l'écart, et c'est
-une propriété architecturale du mode worker — pas quelque chose qu'un monolithe
-mieux réglé rattraperait. Mais cela veut dire que « on a supprimé le démarrage »
-sous-estime le résultat, et que « Symfony est lent » le lit de travers.
+en réutilise une du pool. Ce coût de connexion pèse lourd dans l'écart, et il tient
+à un réglage : avec une connexion persistante, le monolithe ne le paie plus, et
+l'écart se réduit d'autant. « On a supprimé le démarrage » ne décrit donc qu'une
+partie du résultat, et « Symfony est lent » le lit de travers. La courbe mémoire
+(§5), elle, compte des processus : la connexion n'y change pas grand-chose *a
+priori*, ce que la campagne de la `0.3.0` vérifie.
 
 ---
 

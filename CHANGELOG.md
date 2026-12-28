@@ -232,6 +232,11 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 
 ### Corrigé
 
+- **Ce que mesure l'écart avec le monolithe** (`README.md`, `BENCHMARK_RESULTS.md`) : les deux pages l'attribuaient au
+  mode worker, et disaient qu'un monolithe mieux réglé ne le rattraperait pas. C'est faux. Le monolithe mesuré ouvre une
+  connexion PostgreSQL à chaque requête, le réglage par défaut ; s'il la garde ouverte, les écarts se réduisent
+  nettement sur cette lecture. Les ÷5.2 et ×10.5 de la `0.1.1` restent exacts, avec cette condition désormais écrite à
+  côté.
 - **Le contrôle du cadrage des messages exige sa requête témoin** (`bench/scripts/perimeter-raw.sh`) : une passerelle
   muette, ou un mauvais port, passait pour « aucun désync », puisque zéro réponse n'en est pas un.
 - **Le banc de mesure tourne de nouveau sur 4 threads PHP, 2 workers et 2 ordinaires** (GW-15) : depuis

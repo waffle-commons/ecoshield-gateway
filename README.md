@@ -55,8 +55,8 @@ résidente via FrankenPHP), il intercepte le trafic entrant et le traite en troi
 ```
 
 _Lectures en base indexée, à 100 req/s tenus des deux côtés ; la même requête sur la même ligne de la
-même base. Le chemin SHIELD sert depuis le cache et n'atteint pas le monolithe (mesuré sous
-endurance, 300 req/s)._
+même base, le monolithe ouvrant une connexion à chaque requête. Le chemin SHIELD sert depuis le cache et
+n'atteint pas le monolithe (mesuré sous endurance, 300 req/s)._
 
 1. **Interception (Rescue).** Les routes critiques ou coûteuses sont reprises une à une et servies
    nativement depuis le worker, sans jamais atteindre le monolithe. Reprendre une route consiste à en
@@ -79,9 +79,10 @@ rejouable en une commande. Le protocole complet — **y compris ce que ce banc n
 conclure** — est dans **[`BENCHMARK_RESULTS.md`](./BENCHMARK_RESULTS.md)**.
 
 **Le sujet de comparaison est un vrai monolithe Symfony 5.4 LTS**, sur PHP 8.3 avec opcache, lisant
-la même ligne de la même base PostgreSQL que la passerelle, avec la même requête. Une seule variable
-sépare les deux camps : le framework reste-t-il en mémoire entre deux requêtes, ou est-il reconstruit
-à chaque fois.
+la même ligne de la même base PostgreSQL que la passerelle, avec la même requête. Deux choses séparent
+les deux camps : le framework, qui reste en mémoire d'un côté et se reconstruit à chaque requête de
+l'autre ; et la connexion à la base, que le worker garde ouverte et que PHP-FPM rouvre à chaque requête,
+son réglage par défaut.
 
 | Indicateur | Mesure | Lecture |
 |---|---|---|
@@ -90,6 +91,10 @@ sépare les deux camps : le framework reste-t-il en mémoire entre deux requête
 | **Croissance mémoire** | **+0.0015 Mio** par requête concurrente, contre **+1.31 Mio** pour PHP-FPM | empreinte plate contre linéaire |
 | **Stabilité dans le temps** | **+0.00 Mio/h (±0.03)** sur 3 h et 3 239 963 requêtes, **0 erreur** | fuite exclue au-delà de ~0.7 Mio/jour |
 | **Latence sous endurance** | p95 **1.74 ms**, p99 **2.05 ms** sur 3 h à 300 req/s | budget de 15 ms tenu avec un facteur 8,6 |
+
+_Les deux premières lignes valent contre un monolithe qui ouvre une connexion PostgreSQL à chaque requête.
+Un monolithe qui la garde ouverte (`persistent: true` dans Doctrine) réduit les deux écarts : la campagne de
+la `0.3.0` le mesure à côté de l'autre._
 
 Sous saturation, l'écart change de nature : au-delà de 200 req/s demandés, le monolithe en sert
 toujours ~111 et sa latence passe de 20 ms à **14 secondes**, quand la passerelle tient 800 req/s à
@@ -104,10 +109,12 @@ Un banc qui ne publie que ses bons résultats n'est pas un banc. Cinq réserves,
   framework en mémoire en permanence, là où le monolithe ne garde rien. **EcoShield est pertinent
   pour un trafic soutenu, pas pour une application peu sollicitée** — et le seuil se mesure, il ne
   se devine pas.
-- **L'écart n'est pas seulement le coût du framework.** Chaque processus PHP-FPM ouvre SA connexion
-  PostgreSQL à chaque requête, là où le worker en réutilise une du pool. Ce coût pèse lourd dans le
-  résultat. C'est une propriété du mode worker et non un défaut de réglage du monolithe — mais
-  « on supprime le démarrage du framework » sous-estime ce qui se passe réellement.
+- **L'écart n'est pas seulement le coût du framework, et un réglage du monolithe le réduit.** Chaque
+  processus PHP-FPM ouvre SA connexion PostgreSQL à chaque requête, là où le worker en réutilise une du
+  pool, et ce coût pèse lourd dans le résultat. C'est le réglage par défaut, pas une limite du monolithe :
+  s'il garde sa connexion ouverte, des essais hors campagne voient disparaître l'essentiel de l'écart de
+  latence sur cette lecture, et une bonne part de l'écart de débit. Cette page disait le contraire
+  jusqu'en décembre 2026.
 - **Ces chiffres remplacent ceux publiés précédemment, et les contredisent dans les deux sens.** Le
   monolithe de démonstration d'alors était un stand-in synthétique, sans opcache et portant une
   attente simulée de 15 ms : environ cinq fois plus lent qu'un Symfony réel correctement réglé. Les
