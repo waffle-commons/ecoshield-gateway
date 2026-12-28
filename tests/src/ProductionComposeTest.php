@@ -117,7 +117,13 @@ final class ProductionComposeTest extends TestCase
     #[Test]
     public function the_measurement_overlays_keep_the_hardening(): void
     {
-        foreach (['docker-compose.perf.yml', 'docker-compose.bench.yml', 'docker-compose.lab.yml'] as $file) {
+        $overlays = [
+            'docker-compose.perf.yml',
+            'docker-compose.client.yml',
+            'docker-compose.bench.yml',
+            'docker-compose.lab.yml',
+        ];
+        foreach ($overlays as $file) {
             $gateway = ComposeFiles::gateway($file);
 
             foreach (['read_only', 'security_opt', 'cap_drop', 'cap_add', 'volumes', 'tmpfs'] as $key) {

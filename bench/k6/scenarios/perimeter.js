@@ -10,24 +10,20 @@
 // La mission d'origine demandait la vérification d'assertions signées
 // (`X-Waffle-Assertion`, 401 RFC 7807 sur en-tête forgé). **Cette surface
 // n'existe pas dans EcoShield**, et l'inventer donnerait un résultat vert sans
-// objet. La passerelle est anonyme PAR CONCEPTION : `AnonymousSecurityContext`
-// documente l'authentification de bord comme un sujet beta7, et
-// `AppKernelFactory` documente l'absence de `SsrfGuard` comme un choix — la
-// destination amont est FIXÉE par l'exploitant, et un guard SSRF rejetterait
-// justement l'adressage interne qui fait la raison d'être d'une passerelle.
+// objet. La passerelle est anonyme PAR CONCEPTION (`AnonymousSecurityContext`).
 //
-// Le périmètre réellement défendu, et donc réellement testé, est ailleurs :
-// le client ne choisit PAS la destination, ne sort PAS du chemin de base, ne
-// force PAS une mise en cache privée, et ne réécrit PAS la chaîne de transfert.
-// C'est cela qui tient lieu d'immunité SSRF ici, et c'est mesurable.
+// La destination amont est FIXÉE par l'exploitant : la garde SSRF du client
+// sortant n'admet que cette origine, adresse interne comprise. Le périmètre
+// testé ici est ce que le client peut tenter : il ne choisit PAS la destination,
+// ne sort PAS du chemin de base, ne force PAS une mise en cache privée, et ne
+// réécrit PAS la chaîne de transfert.
 //
 // Le cadrage des requêtes (Content-Length + Transfer-Encoding) n'est pas
 // exprimable depuis k6 : le client HTTP de Go normalise le message avant
 // l'envoi. Ces cas sont traités à l'octet près par
 // `bench/scripts/perimeter-raw.sh`.
 import { check, group } from 'k6';
-import http from 'k6/http';
-import { BASE_URL, TREND_STATS, makeHandleSummary } from '../lib/common.js';
+import { BASE_URL, get, TREND_STATS, makeHandleSummary } from '../lib/common.js';
 
 const REPEATS = parseInt(__ENV.REPEATS || '20', 10);
 
@@ -56,41 +52,41 @@ const REJECTIONS = [
     name: 'host_forge',
     // Un Host forgé est le vecteur classique d'empoisonnement de cache et de
     // redirection : TrustedHostMiddleware n'accepte que l'allow-list.
-    request: () => http.get(`${BASE_URL}/api/products/42`, { headers: { Host: 'evil.example' } }),
+    request: () => get(`${BASE_URL}/api/products/42`, { headers: { Host: 'evil.example' } }),
   },
   {
     name: 'traversal_encoded',
     // `%2e%2e` survit à un test littéral sur `..` : le contrôle décode d'abord.
-    request: () => http.get(`${BASE_URL}/%2e%2e/%2e%2e/etc/passwd`),
+    request: () => get(`${BASE_URL}/%2e%2e/%2e%2e/etc/passwd`),
   },
   {
     name: 'traversal_double_encoded',
     // `%252e%252e` survit à UN décodage et devient `%2e%2e` : d'où la boucle
     // jusqu'au point fixe côté passerelle.
-    request: () => http.get(`${BASE_URL}/%252e%252e/%252e%252e/etc/passwd`),
+    request: () => get(`${BASE_URL}/%252e%252e/%252e%252e/etc/passwd`),
   },
   {
     name: 'traversal_backslash',
     // `..\` est de la traversée pour un amont Windows, qu'un découpage sur `/`
     // seul laisserait passer.
-    request: () => http.get(`${BASE_URL}/%2e%2e%5c%2e%2e%5cwindows/win.ini`),
+    request: () => get(`${BASE_URL}/%2e%2e%5c%2e%2e%5cwindows/win.ini`),
   },
   {
     name: 'traversal_too_deep',
     // Plus d'imbrications que le décodeur n'en suit : refus plutôt que
     // validation d'une valeur que personne n'a résolue jusqu'au bout.
-    request: () => http.get(`${BASE_URL}/%2525252e%2525252e/etc/passwd`),
+    request: () => get(`${BASE_URL}/%2525252e%2525252e/etc/passwd`),
   },
   {
     name: 'protocol_relative',
     // `//hôte/chemin` est la façon dont un client redirige un proxy vers un
     // hôte de son choix. C'est l'assertion d'immunité SSRF la plus directe.
-    request: () => http.get(`${BASE_URL}//evil.example/api/products/1`),
+    request: () => get(`${BASE_URL}//evil.example/api/products/1`),
   },
   {
     name: 'null_byte',
     // Un octet nul tronque le chemin pour un consommateur écrit en C.
-    request: () => http.get(`${BASE_URL}/api/%00`),
+    request: () => get(`${BASE_URL}/api/%00`),
   },
 ];
 
@@ -114,7 +110,7 @@ export default function () {
     // lieu de mesurer le traitement des en-têtes. Le piège a été rencontré
     // pendant la mise au point, il est consigné ici pour qu'il ne se reprenne pas.
     const nonce = `${__VU}-${__ITER}-${Date.now()}`;
-    const res = http.get(`${BASE_URL}/__echo?n=${nonce}`, {
+    const res = get(`${BASE_URL}/__echo?n=${nonce}`, {
       headers: {
         'X-Forwarded-Host': 'evil.example',
         'X-Forwarded-For': '1.2.3.4',
@@ -161,8 +157,8 @@ export default function () {
     // Une réponse obtenue avec un Cookie ou un Authorization est PRIVÉE : la
     // mutualiser entre clients est la fuite de session classique d'un cache de
     // passerelle.
-    const withCookie = http.get(`${BASE_URL}/api/catalogue`, { headers: { Cookie: `sid=${nonce}` } });
-    const withAuth = http.get(`${BASE_URL}/api/catalogue`, { headers: { Authorization: 'Bearer forged' } });
+    const withCookie = get(`${BASE_URL}/api/catalogue`, { headers: { Cookie: `sid=${nonce}` } });
+    const withAuth = get(`${BASE_URL}/api/catalogue`, { headers: { Authorization: 'Bearer forged' } });
 
     check(
       { withCookie, withAuth },
@@ -188,7 +184,7 @@ export default function () {
     // rien qui vérifie : c'est la réponse honnête à la demande d'un 401 sur
     // assertion falsifiée.
     const nonce = `${__VU}-${__ITER}-${Date.now()}`;
-    const res = http.get(`${BASE_URL}/__echo?n=${nonce}`, {
+    const res = get(`${BASE_URL}/__echo?n=${nonce}`, {
       headers: {
         'X-Authenticated-User': 'admin',
         'X-Waffle-Assertion': 'forged.assertion.value',

@@ -86,6 +86,10 @@ def series(header: list[str], rows: list[list[float]], column: str) -> list[tupl
 
 MIB = 1024.0 * 1024.0
 KIB = 1024.0
+GIB = 1024.0 ** 3
+
+# Au-delà, un générateur n'a plus de marge : ce qu'il n'a pas envoyé ne dit rien du sujet.
+GENERATOR_LIMIT = 80.0
 
 
 def drift_row(label: str, points: list[tuple[float, float]], unit: float, unit_name: str) -> str:
@@ -251,16 +255,91 @@ def checks_table(summary: dict) -> tuple[list[str], int, int]:
     return (rows if total_ok + total_ko else []), total_ok, total_ko
 
 
+def window_mean(points: list[tuple[float, float]], start: float, seconds: float) -> float | None:
+    """La moyenne d'une série sur une fenêtre ; None sans relevé dedans."""
+    values = [v for t, v in points if start <= t <= start + seconds]
+    return sum(values) / len(values) if values else None
+
+
+def ladder_reading(dropped: int, p99: float, generator_cpu: float | None) -> str:
+    """Ce qu'une marche dit : `held`, `subject` (il a cédé) ou `generator` (il n'a pas suivi, rien à publier).
+
+    Des itérations perdues ont deux causes, et les confondre jetterait le résultat le plus intéressant du banc.
+
+      - Le SUJET sature : les VUs restent bloqués sur des réponses lentes. C'est une MESURE, le genou recherché.
+      - Le GÉNÉRATEUR flanche : il n'émet pas assez vite. Là, le chiffre ne décrit rien.
+
+    Son processeur tranche, quand il est relevé. Sinon, la latence : un sujet saturé répond en secondes, un générateur
+    à bout laisse le sujet rapide.
+    """
+    if generator_cpu is not None and generator_cpu >= GENERATOR_LIMIT:
+        return "generator"
+    if dropped == 0:
+        return "held"
+    if generator_cpu is not None or p99 >= 1000.0:
+        return "subject"
+    return "generator"
+
+
+def machine_rows(label: str, machine: dict) -> None:
+    host = machine.get("host", {})
+    cpu = host.get("cpu") or host.get("model") or "processeur inconnu"
+    print(
+        f"| {label} | {cpu} · {host.get('physical_cpus')} cœurs physiques / {host.get('logical_cpus')} logiques · "
+        f"{int(host.get('memory_bytes') or 0) / GIB:.0f} Gio · {host.get('distribution') or host.get('os')} |"
+    )
+
+
+def topology(out: pathlib.Path) -> None:
+    """Les machines d'un run, écrites par machine-record.py : le client, et le générateur s'il est distinct."""
+    client_path, generator_path = out / "perf-machine-client.json", out / "perf-machine-generator.json"
+    if not client_path.is_file():
+        return
+    client = json.loads(client_path.read_text())
+    print("## Topologie mesurée\n")
+    print("| | |")
+    print("|---|---|")
+    if generator_path.is_file():
+        machine_rows("Machine cliente (la pile)", client)
+        machine_rows("Générateur, **sur une autre machine**", json.loads(generator_path.read_text()))
+    else:
+        machine_rows("Machine unique (la pile et le générateur)", client)
+    docker = client.get("docker") or {}
+    print(f"| Docker | {docker.get('server_version')} · {docker.get('cpus')} vCPU / {int(docker.get('memory_bytes') or 0) / GIB:.1f} Gio |")
+    k6 = out / "perf-k6-version.txt"
+    print(f"| k6 | {k6.read_text().splitlines()[0] if k6.is_file() else '—'}, natif |")
+    pool = client.get("threads") or {}
+    if pool:
+        print(f"| FrankenPHP | {pool.get('total')} threads PHP · **{pool.get('workers')} workers** résidents + {pool.get('regular')} ordinaires, relevés sur le pool qui tourne |")
+    for name, facts in (client.get("containers") or {}).items():
+        cpus, memory = (facts.get("nano_cpus") or 0) / 1e9, int(facts.get("memory_bytes") or 0) / GIB
+        bounds = f"{cpus:g} vCPU · {memory:.2g} Gio" if cpus or memory else "sans borne"
+        commits = ", ".join(f"`{sha[:12]}`" for sha in (facts.get("built_from") or {}).values())
+        print(f"| `{name}` | {bounds} · image `{(facts.get('image_id') or '')[7:19]}`{' · commits ' + commits if commits else ''} |")
+    gateway = ((client.get("containers") or {}).get("ecoshield-gateway") or {}).get("env") or {}
+    print(f"| `MAX_REQUESTS` | {gateway.get('MAX_REQUESTS')} (au-dessus du total du run : aucun recyclage ne cache une fuite) |")
+    print()
+
+
 def main(directory: str) -> int:
     out = pathlib.Path(directory)
 
     print("# Campagne de mesure — générateur natif\n")
     print(
         "Produit par `bench/scripts/perf-report.py`. Les chiffres viennent des "
-        "fichiers bruts de `bench/results/` ; aucun n'est saisi à la main.\n"
+        "fichiers bruts du même dossier ; aucun n'est saisi à la main.\n"
     )
 
+    trial = out / "perf-trial.txt"
+    if trial.is_file():
+        print(
+            f"> **Essai du harnais, rien à publier** : {len(trial.read_text().split())} autres conteneurs "
+            "tournaient sur la machine mesurée.\n"
+        )
+
     # --- environnement -----------------------------------------------------
+    topology(out)
+    # La fiche des campagnes jusqu'à la 0.1.1, d'une seule machine sous macOS.
     env_path = out / "perf-environment.json"
     if env_path.is_file():
         env = json.loads(env_path.read_text())
@@ -439,8 +518,14 @@ def main(directory: str) -> int:
         # débit divisé par cinq, et le tableau publierait « 10 req/s » pour une
         # marche à 50. Le débit réellement atteint se recalcule à partir du
         # NOMBRE de requêtes et de la durée de la marche.
+        #
+        # Le scénario consigne la fenêtre de chaque marche ; les campagnes jusqu'à la
+        # 0.1.1, sans préchauffe par marche, se découpent à parts égales.
         total_seconds = float(summary.get("state", {}).get("testRunDurationMs") or 0) / 1000.0
-        step_seconds = (total_seconds / len(steps)) if steps and total_seconds else None
+        windows = {step["rate"]: step for step in (summary.get("bench") or {}).get("steps") or []}
+        started = float((summary.get("setup_data") or {}).get("started_ms") or 0) / 1000.0
+        cpu = {side: series(*read_csv(out / f"{ladder_path.stem}-cpu-{side}.csv"), "busy_pct")
+               for side in ("client", "generator")}
 
         rows = []
         for name, m in summary.get("metrics", {}).items():
@@ -453,8 +538,12 @@ def main(directory: str) -> int:
             dropped = metric(summary, f"dropped_iterations{{scenario:rate_{rate}}}")
             n_dropped = int(dropped.get("count") or 0)
             count = reqs.get("count")
+            window = windows.get(rate) or {}
+            step_seconds = window.get("seconds") or (total_seconds / len(steps) if steps else 0)
             achieved = (count / step_seconds) if (count is not None and step_seconds) else None
-            rows.append((rate, achieved, d, failed, n_dropped))
+            busy = {side: window_mean(points, started + window.get("from", 0), step_seconds) if window else None
+                    for side, points in cpu.items()}
+            rows.append((rate, achieved, d, failed, n_dropped, busy))
         if not rows:
             continue
         rows.sort()
@@ -465,34 +554,21 @@ def main(directory: str) -> int:
             "et c'est la latence qui encaisse. Un modèle fermé réduirait la charge "
             "dès que le sujet ralentit, et un sujet qui ralentit paraîtrait sain.\n"
         )
-        print("| Débit visé | Débit atteint | p50 | p95 | p99 | échecs | itérations perdues | Lecture |")
-        print("|---:|---:|---:|---:|---:|---:|---:|---|")
+        print("| Débit visé | Débit atteint | p50 | p95 | p99 | échecs | itérations perdues | processeur : sujet / générateur | Lecture |")
+        print("|---:|---:|---:|---:|---:|---:|---:|---:|---|")
         saturated, suspect = [], []
-        for rate, achieved, d, failed, n_dropped in rows:
-            # Deux causes très différentes produisent des itérations perdues, et
-            # les confondre jetterait le résultat le plus intéressant du banc.
-            #
-            #  - Le SUJET sature : les VUs restent bloqués sur des réponses
-            #    lentes, la latence explose et le débit atteint plafonne. C'est
-            #    une MESURE, pas une panne — c'est même le genou recherché.
-            #  - Le GÉNÉRATEUR flanche : il n'émet pas assez vite alors que le
-            #    sujet répond normalement. Là, le chiffre ne décrit rien.
-            #
-            # La latence discrimine : un sujet saturé répond en secondes, un
-            # générateur à bout laisse le sujet rapide.
-            p99 = d.get("p(99)") or 0.0
-            if n_dropped == 0:
-                verdict = "débit tenu"
-            elif p99 >= 1000.0:
-                verdict = "**sujet saturé**"
+        for rate, achieved, d, failed, n_dropped, busy in rows:
+            reading = ladder_reading(n_dropped, d.get("p(99)") or 0.0, busy["generator"])
+            if reading == "subject":
                 saturated.append(rate)
-            else:
-                verdict = "**générateur suspect**"
+            elif reading == "generator":
                 suspect.append(rate)
+            verdict = {"held": "débit tenu", "subject": "**sujet saturé**",
+                       "generator": "**générateur suspect**"}[reading]
             print(
                 f"| {rate} req/s | {fmt(achieved)} | {fmt(d.get('med'))} | {fmt(d.get('p(95)'))} | "
                 f"{fmt(d.get('p(99)'))} | {fmt((failed.get('rate') or 0) * 100, 2)} % | "
-                f"{n_dropped} | {verdict} |"
+                f"{n_dropped} | {fmt(busy['client'], 0)} / {fmt(busy['generator'], 0)} % | {verdict} |"
             )
         print()
         blocked = suspect
@@ -512,16 +588,15 @@ def main(directory: str) -> int:
             "émettre à la cadence demandée — VUs tous occupés, ou générateur à court de "
             "CPU. Une marche où ce compteur est non nul n'a pas subi la charge annoncée : "
             "sa latence est celle d'un débit plus faible, et la publier comme un chiffre "
-            "de capacité serait un mensonge par omission. C'est ce garde-fou qui remplace, "
-            "sur une seule machine, la séparation physique du générateur et de son sujet.\n"
+            f"de capacité serait un mensonge par omission. Au-delà de {GENERATOR_LIMIT:.0f} % de processeur sur le "
+            "générateur, la marche ne dit rien du sujet ; sans ce relevé, c'est la latence qui tranche.\n"
         )
         if blocked:
             print(
                 f"> Marches ÉCARTÉES (générateur suspect) : "
-                f"**{', '.join(str(b) + ' req/s' for b in blocked)}**. Le sujet répondait "
-                "vite et le débit n'a pourtant pas été tenu : c'est le banc qui a manqué "
-                "de souffle, pas le sujet qui a plié. Un chiffre de capacité au-dessus de "
-                "ce seuil exige un générateur sur une machine distincte.\n"
+                f"**{', '.join(str(b) + ' req/s' for b in blocked)}**. C'est le banc qui a "
+                "manqué de souffle, pas le sujet qui a plié. Un chiffre de capacité au-dessus "
+                "de ce seuil exige un générateur plus puissant, sur une machine distincte.\n"
             )
         elif not saturated:
             print(

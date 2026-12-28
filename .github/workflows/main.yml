@@ -291,9 +291,28 @@ jobs:
       - name: Audit Composer dependencies (SCA)
         run: composer audit
 
+  bench_tools:
+    name: 📏 Measurement Tools
+    needs: build
+    runs-on: ${{ matrix.operating-system }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # A broken measurement tool would otherwise be found on the day of the measurement.
+      # Stand-ins replace k6, Docker and SSH: no container, no network.
+      - name: Test the campaign's scripts
+        run: python3 bench/tests/test_perf.py
+      - name: Test the image builders
+        run: python3 bench/tests/test_images.py
+
   unit_tests:
     name: 🧪 Tests & Coverage (PHP ${{ matrix.php-version }})
-    needs: [build, mago_lint, mago_analyze, mago_guard, igor_php, secret_scan, sbom_generate, security_scan]
+    needs: [build, mago_lint, mago_analyze, mago_guard, igor_php, secret_scan, sbom_generate, security_scan, bench_tools]
     runs-on: ${{ matrix.operating-system }}
     # The pool, breaker and limiter tests run against a real Redis (atomic Lua
     # scripts), and the database timeouts against a real PostgreSQL: the same images

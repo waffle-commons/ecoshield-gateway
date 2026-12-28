@@ -24,6 +24,7 @@ composer.phar
 # `bench/scripts/perf-run.sh`. Les résumés JSON et les CSV, eux, RESTENT suivis :
 # ce sont les preuves derrière les chiffres de BENCHMARK_RESULTS.md.
 /bench/results/perf-*-k6.txt
+/bench/results/*/perf-*-k6.txt
 /bench/results/full-campaign.log
 
 # Brouillon de description de release : support de rédaction pour la publication
@@ -44,3 +45,6 @@ composer.phar
 /bench/legacy-symfony/app/compose.yaml
 /bench/legacy-symfony/app/compose.override.yaml
 /bench/legacy-symfony/.composer.phar
+
+# Python (outils du banc)
+__pycache__/

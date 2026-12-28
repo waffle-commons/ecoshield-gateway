@@ -7,8 +7,9 @@
 // la campagne beta6 : « un chiffre de capacité honnête exige un générateur de
 // charge sur une machine distincte ».
 //
-// À défaut d'une seconde machine, la topologie retenue est la plus proche
-// disponible : k6 natif sur l'hôte macOS, conteneurs bornés en CPU
+// Deux topologies. Sur deux machines, k6 tourne sur le générateur et joint la pile
+// par le réseau privé (`CLIENT` et `TARGET` de `bench/scripts/perf-run.sh`). À
+// défaut d'une seconde machine : k6 natif sur l'hôte, conteneurs bornés en CPU
 // (`docker-compose.perf.yml`), de sorte que le générateur ne dispute jamais ses
 // cœurs à la passerelle qu'il mesure.
 //
@@ -26,6 +27,19 @@ export const BASE_URL = __ENV.TARGET || 'http://localhost:8099';
 // topologie bornée — comparer aux chiffres non bornés d'hier comparerait deux
 // bancs, pas deux architectures.
 export const LEGACY_URL = __ENV.LEGACY_TARGET || 'http://localhost:8098';
+
+// Le dossier du run : un par campagne, jamais réécrit (perf-run.sh).
+export const RESULTS = __ENV.RESULTS || 'bench/results';
+
+// L'hôte annoncé. La passerelle n'accepte que ses hôtes de confiance (`trusted_hosts`,
+// config/app.yaml) : jointe par l'adresse privée d'une autre machine, elle refuserait
+// chaque requête en 400 si k6 annonçait cette adresse.
+const HOST = __ENV.HOST_HEADER || 'localhost';
+
+/** Une lecture sous l'hôte annoncé ; un scénario peut en forger un autre. */
+export function get(url, params = {}) {
+  return http.get(url, { ...params, headers: { Host: HOST, ...(params.headers || {}) } });
+}
 
 // Statistiques que tout scénario expose. p(99.9) est là pour la même raison que
 // dans le banc écosystème : une queue de distribution invisible en p(99) est
@@ -51,18 +65,18 @@ export const TREND_STATS = ['avg', 'min', 'med', 'p(90)', 'p(95)', 'p(99)', 'p(9
 // un seuil au seul chemin qu'il décrit : mélanger les trois dans un p(95) global
 // produirait un chiffre qui ne caractérise rien.
 export const workloads = {
-  rescue: () => http.get(`${BASE_URL}/api/products/42`, { tags: { path: 'rescue' } }),
-  shield: () => http.get(`${BASE_URL}/api/catalogue`, { tags: { path: 'shield' } }),
-  proxy: (unique) => http.get(`${BASE_URL}/api/orders/7?nocache=${unique}`, { tags: { path: 'proxy' } }),
-  legacy: () => http.get(`${LEGACY_URL}/api/products/42`, { tags: { path: 'legacy' } }),
+  rescue: () => get(`${BASE_URL}/api/products/42`, { tags: { path: 'rescue' } }),
+  shield: () => get(`${BASE_URL}/api/catalogue`, { tags: { path: 'shield' } }),
+  proxy: (unique) => get(`${BASE_URL}/api/orders/7?nocache=${unique}`, { tags: { path: 'proxy' } }),
+  legacy: () => get(`${LEGACY_URL}/api/products/42`, { tags: { path: 'legacy' } }),
 
   // --- Les deux charges qui portent désormais la comparaison ---------------
   // Même requête, même base, même ligne, de part et d'autre. C'est le couple qui
   // remplace « statique contre statique » : tant que le monolithe interrogeait
   // une base et la passerelle non, l'écart mesuré contenait le coût d'un SELECT
   // et pas seulement celui d'un démarrage de framework.
-  dbread: () => http.get(`${BASE_URL}/api/users/${randomSeededId()}`, { tags: { path: 'dbread' } }),
-  legacydb: () => http.get(`${LEGACY_URL}/api/users/${randomSeededId()}`, { tags: { path: 'legacydb' } }),
+  dbread: () => get(`${BASE_URL}/api/users/${randomSeededId()}`, { tags: { path: 'dbread' } }),
+  legacydb: () => get(`${LEGACY_URL}/api/users/${randomSeededId()}`, { tags: { path: 'legacydb' } }),
 };
 
 // ---------------------------------------------------------------------------
@@ -101,24 +115,26 @@ export function randomSeededId() {
 }
 
 // ---------------------------------------------------------------------------
-// Résumé — un JSON par scénario, dans bench/results/
+// Résumé — un JSON par scénario, dans le dossier du run
 // ---------------------------------------------------------------------------
 // Le rapport est produit par `bench/scripts/perf-report.py` à partir de ce
 // fichier : le digest stdout n'est qu'une commodité de lecture pendant la
-// campagne, jamais la source d'un chiffre publié.
-export function makeHandleSummary(scenario) {
-  const path = `bench/results/perf-${scenario}.json`;
+// campagne, jamais la source d'un chiffre publié. `facts` y ajoute ce que le
+// rapport ne peut pas déduire des métriques (la fenêtre de chaque marche).
+export function makeHandleSummary(scenario, facts = {}) {
+  const path = `${RESULTS}/perf-${scenario}.json`;
 
   return function (data) {
     data.bench = {
       scenario: scenario,
       target: BASE_URL,
-      generator: 'k6 natif (hôte macOS)',
+      generator: 'k6 natif',
       env: {
         RATE: __ENV.RATE || null,
         DURATION: __ENV.DURATION || null,
         WARMUP: __ENV.WARMUP || null,
       },
+      ...facts,
     };
 
     const out = { stdout: digest(data, scenario) };
@@ -177,7 +193,7 @@ function digest(data, scenario) {
     `  latence    med=${num(dur.med)}ms  p(95)=${num(dur['p(95)'])}ms  ` +
       `p(99)=${num(dur['p(99)'])}ms  max=${num(dur.max)}ms`,
     `  échecs     ${num((failed.rate || 0) * 100)}%`,
-    `  json    -> bench/results/perf-${scenario}.json`,
+    `  json    -> ${RESULTS}/perf-${scenario}.json`,
     '',
   ].join('\n');
 }

@@ -1,0 +1,59 @@
+# Surcharge de la MACHINE CLIENTE — la pile de mesure, seule sur une machine comme un client la loue.
+#
+# Le générateur est ailleurs : il joint cette machine par le réseau privé
+# (`CLIENT=… TARGET=… bench/scripts/perf-run.sh`). Rien ne dispute donc ses cœurs à la pile, et rien
+# ne la borne : passerelle, monolithe, base et cache se partagent la machine, comme chez un client
+# qui n'a qu'un serveur. Elle se place en DERNIER :
+#
+#   GATEWAY_IMAGE=ecoshield-gateway:prod-export LEGACY_IMAGE=ecoshield-legacy:prod \
+#   GATEWAY_BIND=10.0.0.10 LEGACY_BIND=10.0.0.10 \
+#   docker compose -f docker-compose.yml -f docker-compose.perf.yml -f docker-compose.symfony.yml \
+#                  -f docker-compose.client.yml up -d
+#
+# Les deux images viennent du générateur (bin/export-image.sh, bench/legacy-symfony/image.sh) : la
+# machine mesurée ne construit rien.
+#
+# Ce que la base mesure est la passerelle telle qu'elle est livrée : 16 workers et 4 threads ordinaires.
+# Les seuls écarts restent ceux de docker-compose.perf.yml, consignés avec chaque campagne :
+# MAX_REQUESTS au-dessus du total, et le limiteur coupé (config/app_bench.yaml). Le pool PHP-FPM du
+# monolithe se règle sur la machine (`FPM_MAX_CHILDREN`), comme le ferait un client.
+#
+# Une seule variable par campagne comparée, sans autre fichier :
+#   - les bornes : `GATEWAY_CPUS=1 GATEWAY_MEMORY=512m LEGACY_CPUS=1 LEGACY_MEMORY=512m` (0 = sans borne) ;
+#   - la base sur sa propre machine : `DB_BIND=10.0.0.30 … up -d bench-postgres` là-bas, puis ici
+#     `DB_HOST=10.0.0.30 … up -d --no-deps gateway legacy-fpm legacy-nginx redis`.
+services:
+  gateway:
+    image: '${GATEWAY_IMAGE:?set GATEWAY_IMAGE to the image built by bin/export-image.sh}'
+    pull_policy: never
+    build: !reset null
+    cpus: ${GATEWAY_CPUS:-0}
+    mem_limit: ${GATEWAY_MEMORY:-0}
+    environment:
+      WORKER_COUNT: '${WORKER_COUNT:-16}'
+      PHP_NUM_THREADS: '${PHP_NUM_THREADS:-4}'
+      DB_HOST: '${DB_HOST:-bench-postgres}'
+
+  legacy-fpm:
+    image: '${LEGACY_IMAGE:?set LEGACY_IMAGE to the image built by bench/legacy-symfony/image.sh}'
+    pull_policy: never
+    build: !reset null
+    cpus: ${LEGACY_CPUS:-0}
+    mem_limit: ${LEGACY_MEMORY:-0}
+    environment:
+      DB_HOST: '${DB_HOST:-bench-postgres}'
+
+  legacy-nginx:
+    cpus: 0
+    mem_limit: 0
+
+  redis:
+    cpus: 0
+    mem_limit: 0
+
+  bench-postgres:
+    cpus: 0
+    mem_limit: 0
+    # Une base de banc, aux identifiants connus : la boucle locale, ou l'adresse privée de sa machine.
+    ports:
+      - '${DB_BIND:-127.0.0.1}:${DB_PUBLISHED_PORT:-5432}:5432'

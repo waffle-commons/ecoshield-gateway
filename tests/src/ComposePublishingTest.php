@@ -53,7 +53,8 @@ final class ComposePublishingTest extends TestCase
      * GW-03 : hors production, la passerelle elle-même n'est publiée que sur la
      * boucle locale (`GATEWAY_BIND`). Chaque surcharge remplace la publication de la
      * base : sans `!override`, Compose ajouterait la sienne à celle de la base, sur
-     * toutes les interfaces. Le compose de production ne change pas.
+     * toutes les interfaces. La surcharge de la machine cliente se compose par-dessus
+     * celle de mesure et garde sa publication. Le compose de production ne change pas.
      */
     #[Test]
     public function outside_production_the_gateway_is_published_on_loopback_only(): void
@@ -72,6 +73,7 @@ final class ComposePublishingTest extends TestCase
             );
         }
 
+        self::assertArrayNotHasKey('ports', ComposeFiles::gateway('docker-compose.client.yml'));
         self::assertSame(['${GATEWAY_PORT:-8099}:80'], ComposeFiles::gateway('docker-compose.yml')['ports'] ?? null);
     }
 }

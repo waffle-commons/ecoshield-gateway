@@ -12,12 +12,17 @@
 //     scénario, et la raison pour laquelle une échelle mesurée sur cette machine
 //     peut être publiée sans mentir — voir ci-dessous.
 //
+//  3. **Chaque marche a sa préchauffe**, au débit de la marche (`STEP_WARMUP`,
+//     15 s par défaut), dont rien n'est compté. Sans elle, les premières secondes
+//     de chaque marche publiaient le coût du changement de débit (enfants PHP-FPM
+//     à créer, connexions à ouvrir) dans le p(99) du régime établi.
+//
 // ## Le garde-fou : quand le générateur devient le sujet
 //
-// k6 tourne sur l'hôte, qui partage ses cœurs physiques avec la VM Docker. Tant
-// que le générateur a de la marge, l'échelle décrit la passerelle. Passé un
+// Tant que le générateur a de la marge, l'échelle décrit la passerelle. Passé un
 // certain débit, le générateur lui-même devient le facteur limitant, et les
-// chiffres cessent de décrire quoi que ce soit d'utile.
+// chiffres cessent de décrire quoi que ce soit d'utile. Sur une seule machine,
+// il partage en plus ses cœurs avec la VM Docker.
 //
 // k6 le dit lui-même : lorsqu'un exécuteur à débit d'arrivée constant ne
 // parvient pas à émettre à la cadence demandée — VUs tous occupés, ou générateur
@@ -27,16 +32,15 @@
 // celle annoncée.
 //
 // Le rapport applique cette règle mécaniquement plutôt qu'au jugé
-// (`perf-report.py`) : marche marquée NON PUBLIABLE dès qu'une itération a été
-// abandonnée. C'est ce qui remplace, sur une seule machine, la séparation
-// physique du générateur et du sujet.
+// (`perf-report.py`), et dit lequel des deux a cédé : au processeur du
+// générateur quand il est relevé (Linux), sinon à la latence du sujet.
 //
 //   RATES=50,100,200,400,800 WORKLOAD=rescue bench/scripts/perf-run.sh ladder
 import { workloads, TREND_STATS, makeHandleSummary, durationToSeconds } from '../lib/common.js';
 
 const WORKLOAD = __ENV.WORKLOAD || 'rescue';
 if (!Object.prototype.hasOwnProperty.call(workloads, WORKLOAD)) {
-  throw new Error(`WORKLOAD inconnu "${WORKLOAD}" — attendu : rescue|shield|proxy|legacy`);
+  throw new Error(`WORKLOAD inconnu "${WORKLOAD}" — attendu : ${Object.keys(workloads).join('|')}`);
 }
 
 const RATES = (__ENV.RATES || '50,100,200,400,800')
@@ -46,26 +50,39 @@ const RATES = (__ENV.RATES || '50,100,200,400,800')
 
 const STEP_DURATION = __ENV.STEP_DURATION || '2m';
 const STEP_SECONDS = durationToSeconds(STEP_DURATION);
+const WARMUP_SECONDS = durationToSeconds(__ENV.STEP_WARMUP || '15s');
 
 const scenarios = {};
 const thresholds = {};
+// La fenêtre de chaque marche, en secondes depuis le début : le rapport y lit le
+// processeur des deux machines, et calcule le débit atteint.
+const steps = [];
 
 RATES.forEach((rate, i) => {
   const name = `rate_${rate}`;
-  scenarios[name] = {
+  const from = Math.round(i * (WARMUP_SECONDS + STEP_SECONDS));
+  const step = {
     executor: 'constant-arrival-rate',
     rate: rate,
     timeUnit: '1s',
-    duration: STEP_DURATION,
-    startTime: `${Math.round(i * STEP_SECONDS)}s`,
     // 1 VU par req/s absorbe jusqu'à ~1 s de latence par requête. Le plancher à
     // 10 évite que `maxVUs` passe sous `preAllocatedVUs` aux petits débits, ce
     // que k6 refuse net — et qui ferait échouer l'échelle entière, pas la marche.
     preAllocatedVUs: Math.max(10, rate),
     maxVUs: Math.max(20, rate * 2),
-    gracefulStop: '30s',
     exec: 'hit',
   };
+  if (WARMUP_SECONDS > 0) {
+    // Coupée net à la fin : la marche mesurée prend la suite au même débit.
+    scenarios[`warmup_${rate}`] = { ...step, startTime: `${from}s`, duration: `${WARMUP_SECONDS}s`, gracefulStop: '0s' };
+  }
+  scenarios[name] = {
+    ...step,
+    startTime: `${from + WARMUP_SECONDS}s`,
+    duration: STEP_DURATION,
+    gracefulStop: '30s',
+  };
+  steps.push({ rate, from: from + WARMUP_SECONDS, seconds: STEP_SECONDS });
 
   // Seuils larges : l'échelle DOIT aller à son terme. On veut la courbe de
   // dégradation, pas un arrêt à la première marche qui déborde. Leur vrai rôle
@@ -86,8 +103,13 @@ export const options = {
   noConnectionReuse: false,
 };
 
+// L'heure du départ, qui rattache les marches aux relevés des machines.
+export function setup() {
+  return { started_ms: Date.now() };
+}
+
 export function hit() {
   workloads[WORKLOAD](__ITER);
 }
 
-export const handleSummary = makeHandleSummary(`ladder-${WORKLOAD}`);
+export const handleSummary = makeHandleSummary(`ladder-${WORKLOAD}`, { steps });

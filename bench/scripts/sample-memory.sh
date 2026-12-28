@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # bench/scripts/sample-memory.sh — relevé RSS d'un conteneur, une ligne par tick.
 #
-# Usage : sample-memory.sh <conteneur> <sortie.csv> [intervalle-secondes]
+# Usage : sample-memory.sh <conteneur> [intervalle-secondes] > sortie.csv
 #
 # Colonnes : epoch,rss_bytes,limit_bytes
 #
@@ -13,24 +13,23 @@
 # code fuit. Confondre les deux fait conclure « fuite » sur une arène gardée par
 # l'allocateur, ou « sain » sur une fuite masquée par une arène qui se recycle.
 #
-# Lancé en arrière-plan par perf-run.sh ; s'arrête proprement sur TERM/INT, ou
-# quand le conteneur disparaît.
+# Lancé en arrière-plan par perf-run.sh, là où tourne la pile ; s'arrête proprement
+# sur TERM/INT, quand le conteneur disparaît, ou quand personne ne lit plus sa sortie
+# (la connexion SSH fermée).
 set -euo pipefail
 
-if [[ $# -lt 2 ]]; then
-  echo "usage: $0 <conteneur> <sortie.csv> [intervalle-secondes]" >&2
+if [[ $# -lt 1 ]]; then
+  echo "usage: sample-memory.sh <conteneur> [intervalle-secondes]" >&2
   exit 2
 fi
 
 CONTAINER="$1"
-OUT="$2"
-INTERVAL="${3:-5}"
+INTERVAL="${2:-5}"
 
-RUNNING=1
-trap 'RUNNING=0' TERM INT
+# Une ligne s'écrit d'un seul geste : partir au signal n'en coupe aucune.
+trap 'exit 0' TERM INT
 
-mkdir -p "$(dirname "$OUT")"
-echo "epoch,rss_bytes,limit_bytes" > "$OUT"
+echo "epoch,rss_bytes,limit_bytes"
 
 # « 123.4MiB / 1GiB » -> octets, pour les deux côtés.
 to_bytes() {
@@ -46,14 +45,14 @@ to_bytes() {
   }'
 }
 
-while [[ "$RUNNING" -eq 1 ]]; do
+while true; do
   line="$(docker stats --no-stream --format '{{.MemUsage}}' "$CONTAINER" 2>/dev/null || true)"
   if [[ -z "$line" ]]; then
     break   # conteneur parti (démontage) : on arrête de relever.
   fi
   used="$(to_bytes "${line%%/*}")"
   limit="$(to_bytes "${line##*/}")"
-  echo "$(date +%s),${used},${limit}" >> "$OUT"
-  sleep "$INTERVAL" &
-  wait $! || true   # sommeil interruptible : TERM nous arrête dans le tick
+  echo "$(date +%s),${used},${limit}"
+  sleep "$INTERVAL" >/dev/null 2>&1 &   # sans la sortie du relevé, que ce sommeil garderait ouverte après lui
+  wait $!   # interruptible : TERM nous arrête dans le tick
 done

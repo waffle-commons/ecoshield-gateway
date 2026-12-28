@@ -148,6 +148,8 @@ services:
       DB_PORT: '5432'
       DB_NAME: bench
       DB_USER: bench
+      # Le plafond d'enfants PHP-FPM, à régler sur la machine (legacy/php-fpm/www.conf).
+      FPM_MAX_CHILDREN: ${FPM_MAX_CHILDREN:-64}
     cpuset: ${LB_CPUS:-}
     restart: 'no'
     logging: *logging

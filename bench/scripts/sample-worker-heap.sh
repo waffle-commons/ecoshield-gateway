@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # bench/scripts/sample-worker-heap.sh — relevé du TAS PHP du worker.
 #
-# Usage : sample-worker-heap.sh <url-sonde> <sortie.csv> [intervalle-secondes]
+# Usage : sample-worker-heap.sh <url-sonde> [intervalle-secondes] > sortie.csv
 #
 # Colonnes : epoch,heap_bytes,heap_real_bytes,peak_bytes,peak_real_bytes
 #
@@ -16,28 +16,27 @@
 # c'est ce que fait perf-report.py.
 set -euo pipefail
 
-if [[ $# -lt 2 ]]; then
-  echo "usage: $0 <url-sonde> <sortie.csv> [intervalle-secondes]" >&2
+if [[ $# -lt 1 ]]; then
+  echo "usage: sample-worker-heap.sh <url-sonde> [intervalle-secondes]" >&2
   exit 2
 fi
 
 PROBE="$1"
-OUT="$2"
-INTERVAL="${3:-2}"
+INTERVAL="${2:-2}"
 
-RUNNING=1
-trap 'RUNNING=0' TERM INT
+# Une ligne s'écrit d'un seul geste : partir au signal n'en coupe aucune.
+trap 'exit 0' TERM INT
 
-mkdir -p "$(dirname "$OUT")"
-echo "epoch,heap_bytes,heap_real_bytes,peak_bytes,peak_real_bytes" > "$OUT"
+echo "epoch,heap_bytes,heap_real_bytes,peak_bytes,peak_real_bytes"
 
-while [[ "$RUNNING" -eq 1 ]]; do
-  body="$(curl -fsS --max-time 3 "$PROBE" 2>/dev/null || true)"
+while true; do
+  # Un hôte de confiance de la passerelle, même jointe par une adresse privée.
+  body="$(curl -fsS --max-time 3 -H 'Host: localhost' "$PROBE" 2>/dev/null || true)"
   if [[ -n "$body" ]]; then
     # Extraction sans dépendance : la sonde rend un objet plat d'entiers.
     printf '%s,%s\n' "$(date +%s)" \
-      "$(printf '%s' "$body" | sed -E 's/[^0-9,]//g; s/^,+//; s/,+$//')" >> "$OUT"
+      "$(printf '%s' "$body" | sed -E 's/[^0-9,]//g; s/^,+//; s/,+$//')"
   fi
-  sleep "$INTERVAL" &
-  wait $! || true
+  sleep "$INTERVAL" >/dev/null 2>&1 &   # sans la sortie du relevé, que ce sommeil garderait ouverte après lui
+  wait $!
 done

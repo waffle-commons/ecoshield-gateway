@@ -56,14 +56,27 @@ final class ThreadPoolTest extends TestCase
         self::assertSame('2', $environment['PHP_NUM_THREADS'] ?? null);
     }
 
-    /** Le harnais relève le pool qui tourne, au relevé préalable comme dans l'environnement enregistré. */
+    /** La machine cliente mesure la passerelle telle qu'elle est livrée : les nombres de la production. */
+    #[Test]
+    public function the_client_machine_runs_the_shipped_pool(): void
+    {
+        $environment = ComposeFiles::gateway('docker-compose.client.yml')['environment'] ?? null;
+        self::assertIsArray($environment);
+
+        self::assertSame('${WORKER_COUNT:-16}', $environment['WORKER_COUNT'] ?? null);
+        self::assertSame('${PHP_NUM_THREADS:-4}', $environment['PHP_NUM_THREADS'] ?? null);
+    }
+
+    /** Le harnais relève le pool qui tourne, dans la fiche de la machine qui porte la pile. */
     #[Test]
     public function the_harness_reads_the_running_pool(): void
     {
+        $record = file_get_contents(ComposeFiles::root() . '/bench/scripts/machine-record.py');
+        self::assertIsString($record);
+        self::assertStringContainsString('http://localhost:2019/frankenphp/threads', $record);
+
         $harness = file_get_contents(ComposeFiles::root() . '/bench/scripts/perf-run.sh');
         self::assertIsString($harness);
-
-        self::assertSame(2, substr_count($harness, 'http://localhost:2019/frankenphp/threads'));
-        self::assertStringContainsString("env['frankenphp_threads']", $harness);
+        self::assertStringContainsString('--stack < bench/scripts/machine-record.py', $harness);
     }
 }

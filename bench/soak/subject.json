@@ -23,16 +23,17 @@
   },
   "watched": ["gateway-1", "gateway-2"],
   "replicas": ["gateway-1", "gateway-2"],
+  "workers": 16,
   "stages": [
     { "name": "data", "up": ["postgres", "redis"], "wait": true },
     { "name": "stack", "up": ["legacy-fpm", "legacy-nginx", "gateway-1", "gateway-2", "lb"] }
   ],
   "faults": {
-    "upstream": { "action": "outage", "services": ["legacy-nginx"], "scope": ["legacy-nginx"] },
-    "redis": { "action": "restart", "services": ["redis"], "scope": ["redis"] },
-    "db": { "action": "restart", "services": ["postgres"], "scope": ["postgres"] },
-    "pool": { "action": "exhaust", "services": ["postgres"], "scope": [] },
-    "rolling": { "action": "rolling", "services": ["gateway-1", "gateway-2"], "scope": ["gateway-1", "gateway-2"] }
+    "upstream": { "action": "outage", "services": ["legacy-nginx"], "scope": ["legacy-nginx"], "fails": ["proxy", "shield"] },
+    "redis": { "action": "restart", "services": ["redis"], "scope": ["redis"], "fails": [] },
+    "db": { "action": "restart", "services": ["postgres"], "scope": ["postgres"], "fails": ["dbread"] },
+    "pool": { "action": "exhaust", "services": ["postgres"], "scope": [], "fails": ["dbread"] },
+    "rolling": { "action": "rolling", "services": ["gateway-1", "gateway-2"], "scope": ["gateway-1", "gateway-2"], "fails": [] }
   },
   "secrets": ["METRICS_TOKEN"],
   "database": { "name": "bench", "role": "bench", "admin": "postgres" },

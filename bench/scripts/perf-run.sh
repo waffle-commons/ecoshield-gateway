@@ -8,12 +8,16 @@
 # le générateur, et l'échelle mesure la contention de l'hôte plutôt qu'une
 # architecture.
 #
-# Cette campagne-ci corrige ce que l'on peut corriger sans seconde machine :
+# Deux topologies :
 #
-#   1. k6 tourne NATIVEMENT sur l'hôte (jamais dans un conteneur sur macOS) ;
-#   2. les conteneurs sont bornés en CPU (`docker-compose.perf.yml`), donc la VM
-#      ne peut plus affamer le générateur ;
-#   3. le débit est FIXÉ (modèle ouvert) au lieu d'être subi.
+#   - DEUX MACHINES, celle d'une mesure publiée. k6 tourne sur le générateur, la
+#     pile sur la machine cliente, que `CLIENT` désigne et que ce script joint par
+#     SSH pour ses relevés. Rien n'y est installé, et les deux ne partagent rien.
+#   - UNE SEULE, faute de mieux : k6 natif sur l'hôte (jamais dans un conteneur sur
+#     macOS), et les conteneurs bornés en CPU (`docker-compose.perf.yml`), pour que
+#     la VM n'affame pas le générateur.
+#
+# Dans les deux cas le débit est FIXÉ (modèle ouvert) au lieu d'être subi.
 #
 # Ordre des phases, et pourquoi cet ordre :
 #
@@ -40,9 +44,19 @@
 #   VUS_STEPS=8,16,32,64 bench/scripts/perf-run.sh memscale
 #   LADDER_WORKLOADS=rescue MEMSCALE_SUBJECTS='rescue legacy' bench/scripts/perf-run.sh full
 #
-# Durée indicative de `full` avec les défauts : ~55 min
-#   soak 4 min · échelle 22 min (2 charges) · courbe mémoire 28 min · périmètre <1 min
-# Un soak de qualité publication (DURATION=3h) porte le total à ~3 h 50.
+#   # Sur deux machines, depuis le générateur (docker-compose.client.yml sur l'autre) :
+#   CLIENT=ubuntu@10.0.0.10 TARGET=http://10.0.0.10:8099 LEGACY_TARGET=http://10.0.0.10:8098 \
+#     DURATION=3h bench/scripts/perf-run.sh full
+#
+# Un run, un dossier : `bench/results/<RUN_ID>/` (la date UTC par défaut), ou `OUT`.
+# Le script refuse un dossier qui porte déjà une campagne.
+#
+# `TRIAL=1` essaie le harnais là où d'autres conteneurs tournent (un portable) : le
+# rapport s'ouvre alors sur « essai, rien à publier ».
+#
+# Durée indicative de `full` avec les défauts : ~60 min
+#   soak 4 min · échelle 25 min (2 charges) · courbe mémoire 28 min · périmètre <1 min
+# Un soak de qualité publication (DURATION=3h) porte le total à ~4 h.
 #
 # La campagne complète suppose le monolithe Symfony en place — sans quoi le
 # stand-in synthétique répond, ce qui reste valide mais ne mesure pas la même
@@ -58,10 +72,10 @@ cd "$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 MODE="${1:-all}"
 
-GATEWAY_PORT="${GATEWAY_PORT:-8099}"
-LEGACY_PORT="${LEGACY_PORT:-8098}"
-TARGET="http://localhost:${GATEWAY_PORT}"
-LEGACY_TARGET="http://localhost:${LEGACY_PORT}"
+# La machine qui porte la pile, `utilisateur@machine` ; vide, celle-ci.
+CLIENT="${CLIENT:-}"
+TARGET="${TARGET:-http://localhost:${GATEWAY_PORT:-8099}}"
+LEGACY_TARGET="${LEGACY_TARGET:-http://localhost:${LEGACY_PORT:-8098}}"
 
 RATE="${RATE:-300}"
 DURATION="${DURATION:-3m}"
@@ -72,6 +86,7 @@ REPEATS="${REPEATS:-20}"
 # Échelle de débit (modèle ouvert) et courbe mémoire (modèle fermé).
 RATES="${RATES:-50,100,200,400,800}"
 STEP_DURATION="${STEP_DURATION:-2m}"
+STEP_WARMUP="${STEP_WARMUP:-15s}"
 VUS_STEPS="${VUS_STEPS:-8,16,32,64,128}"
 
 # Les charges des deux expériences comparatives, et pourquoi CE défaut.
@@ -93,13 +108,69 @@ VUS_STEPS="${VUS_STEPS:-8,16,32,64,128}"
 LADDER_WORKLOADS="${LADDER_WORKLOADS:-dbread legacydb}"
 MEMSCALE_SUBJECTS="${MEMSCALE_SUBJECTS:-dbread legacydb}"
 
-OUT="${OUT:-bench/results}"
+RUN_ID="${RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)}"
+export OUT="${OUT:-bench/results/$RUN_ID}"
+if compgen -G "$OUT/perf-*" >/dev/null; then
+  echo "$OUT porte déjà une campagne : une série ne se réécrit pas (RUN_ID ou OUT)" >&2
+  exit 1
+fi
 mkdir -p "$OUT"
 
 GATEWAY_CT='ecoshield-gateway'
 FPM_CT='ecoshield-legacy-fpm'
 
 say() { printf '\n\033[1m→ %s\033[0m\n' "$*"; }
+
+# ---------------------------------------------------------------------------
+# La machine cliente
+# ---------------------------------------------------------------------------
+# Une seule connexion, partagée par tous les relevés : en ouvrir une à chaque fois
+# chargerait la machine qu'on mesure.
+SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3
+  -o ControlMaster=auto -o ControlPersist=300 -o 'ControlPath=~/.ssh/ecoshield-%C')
+
+on_client() {
+  if [[ -n "$CLIENT" ]]; then
+    "${SSH[@]}" "$CLIENT" "$(printf '%q ' "$@")"
+  else
+    "$@"
+  fi
+}
+
+# Un relevé en arrière-plan : `sample <generator|client> <script> <sortie.csv> [arguments…]`.
+# Le script part sur l'entrée standard, donc rien n'est installé chez le client.
+SAMPLERS=()
+sample() {
+  local where="$1" script="bench/scripts/$2" csv="$3"
+  shift 3
+  if [[ "$where" == client && -n "$CLIENT" ]]; then
+    "${SSH[@]}" "$CLIENT" "bash -s -- $(printf '%q ' "$@")" < "$script" > "$csv" &
+  else
+    bash "$script" "$@" > "$csv" &
+  fi
+  SAMPLERS+=("$!")
+}
+
+stop_samplers() {
+  if ((${#SAMPLERS[@]})); then
+    kill "${SAMPLERS[@]}" 2>/dev/null || true
+    wait "${SAMPLERS[@]}" 2>/dev/null || true
+  fi
+  SAMPLERS=()
+}
+trap stop_samplers EXIT
+
+load() { k6 run -e TARGET="$TARGET" -e LEGACY_TARGET="$LEGACY_TARGET" -e RESULTS="$OUT" "$@"; }
+
+# k6 sort en 99 quand un seuil est franchi : c'est un résultat, que le rapport donne,
+# pas une raison d'abandonner la suite de la campagne.
+measure() { load "$@" || [[ $? -eq 99 ]]; }
+
+warm_up() {
+  say "préchauffe (${WARMUP})"
+  # Scénario DÉDIÉ, qui n'écrit aucun résumé : voir l'en-tête de `bench/k6/lib/warmup.js`.
+  load --quiet -e RATE=100 -e DURATION="$WARMUP" bench/k6/lib/warmup.js >/dev/null 2>&1 || true
+}
 
 # ---------------------------------------------------------------------------
 # Préambule — refuser de mesurer plutôt que publier un chiffre faux
@@ -112,125 +183,63 @@ preflight() {
 
   # k6 dans un conteneur sur macOS repasserait par la pile réseau de la VM :
   # c'est exactement le biais que cette campagne corrige.
-  echo '  générateur    natif (hôte), jamais conteneurisé'
+  echo '  générateur    natif, jamais conteneurisé'
+  # Le périmètre est la dernière phase : son outil doit manquer maintenant, pas dans 4 h.
+  command -v nc >/dev/null || { echo 'nc absent (paquet netcat-openbsd)' >&2; exit 1; }
 
   # Aucun conteneur étranger : un voisin bruyant sur les mêmes vCPU invalide
   # silencieusement toute la campagne.
-  local strangers
-  strangers="$(docker ps --format '{{.Names}}' | grep -v '^ecoshield-' || true)"
-  if [[ -n "$strangers" ]]; then
+  local running strangers
+  running="$(on_client docker ps --format '{{.Names}}')" \
+    || { echo "Docker ne répond pas sur ${CLIENT:-cette machine}" >&2; exit 1; }
+  strangers="$(grep -v '^ecoshield-' <<<"$running" || true)"
+  if [[ -n "$strangers" && -n "${TRIAL:-}" ]]; then
+    printf '%s\n' "$strangers" > "$OUT/perf-trial.txt"
+    echo "  voisinage     ESSAI : $(wc -l <<<"$strangers" | tr -d ' ') conteneurs étrangers tournent, rien à publier"
+  elif [[ -n "$strangers" ]]; then
     echo "  ✗ conteneurs étrangers en cours d exécution :" >&2
     printf '      %s\n' $strangers >&2
     echo '    Les arrêter avant de mesurer — ils disputent les mêmes vCPU.' >&2
     exit 1
+  else
+    echo "  voisinage     seuls les conteneurs ecoshield tournent sur ${CLIENT:-cette machine}"
   fi
-  echo "  voisinage     seuls les conteneurs ecoshield tournent"
 
-  curl -fsS "${TARGET}/__ecoshield/health" >/dev/null \
+  curl -fsS -H 'Host: localhost' "${TARGET}/__ecoshield/health" >/dev/null \
     || { echo "passerelle injoignable sur ${TARGET}" >&2; exit 1; }
   echo "  passerelle    ${TARGET} vivante"
 
   # La sonde mémoire DOIT être ouverte, sinon le soak tournerait et l'invariant
   # mémoire ne serait mesuré qu'au RSS — soit deux ordres de grandeur trop gros.
-  curl -fsS "${TARGET}/__ecoshield/memory" | grep -q 'heap_bytes' \
+  curl -fsS -H 'Host: localhost' "${TARGET}/__ecoshield/memory" | grep -q 'heap_bytes' \
     || { echo 'sonde mémoire fermée : lancer la pile avec docker-compose.perf.yml' >&2; exit 1; }
   echo '  sonde mémoire ouverte'
-
-  # La capacité du sujet, relevée sur le pool qui tourne et non supposée : depuis
-  # FrankenPHP 1.13, `num_threads` ne compte plus les workers, si bien que la
-  # configuration (`/config/`) ne dit plus combien de threads tournent.
-  local pool
-  pool="$(docker exec "$GATEWAY_CT" sh -c 'curl -fsS http://localhost:2019/frankenphp/threads' 2>/dev/null \
-    | python3 -c 'import json,sys; s=json.load(sys.stdin)["ThreadDebugStates"]; w=sum(1 for t in s if t.get("Name","").startswith("Worker")); print(f"{len(s)} threads PHP : {w} workers + {len(s)-w} ordinaires")' 2>/dev/null || echo 'inconnue')"
-  echo "  FrankenPHP    ${pool}"
 }
 
 environment_snapshot() {
   # La topologie est un résultat, pas un détail d'exécution : un chiffre de
   # latence sans la capacité des deux camps n'est pas reproductible.
-  python3 - "$OUT/perf-environment.json" <<'PY'
-import json, subprocess, sys, platform, datetime
+  on_client python3 -I - --stack < bench/scripts/machine-record.py > "$OUT/perf-machine-client.json"
+  if [[ -n "$CLIENT" ]]; then
+    python3 -I bench/scripts/machine-record.py > "$OUT/perf-machine-generator.json"
+  fi
+  k6 version > "$OUT/perf-k6-version.txt"
+  echo "  machines      -> $OUT/perf-machine-*.json"
 
-def sh(cmd, default=''):
-    try:
-        return subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=30).stdout.strip()
-    except Exception:
-        return default
-
-env = {
-    'captured_at': datetime.datetime.now(datetime.UTC).isoformat(),
-    'host': {
-        'model': sh('sysctl -n hw.model'),
-        'logical_cpus': int(sh('sysctl -n hw.logicalcpu') or 0),
-        'physical_cpus': int(sh('sysctl -n hw.physicalcpu') or 0),
-        'memory_bytes': int(sh('sysctl -n hw.memsize') or 0),
-        'os': f"{platform.system()} {platform.release()}",
-        'product_version': sh('sw_vers -productVersion'),
-        'somaxconn': sh('sysctl -n kern.ipc.somaxconn'),
-        'tcp_msl': sh('sysctl -n net.inet.tcp.msl'),
-        'ulimit_n': sh('ulimit -n'),
-    },
-    'docker': {
-        'server_version': sh("docker info --format '{{.ServerVersion}}'"),
-        'vm_cpus': int(sh("docker info --format '{{.NCPU}}'") or 0),
-        'vm_memory_bytes': int(sh("docker info --format '{{.MemTotal}}'") or 0),
-    },
-    'k6': sh('k6 version'),
-    'containers': {},
-}
-
-for name in ('ecoshield-gateway', 'ecoshield-legacy-fpm', 'ecoshield-legacy-nginx', 'ecoshield-redis'):
-    raw = sh(f"docker inspect {name} --format '{{{{json .HostConfig}}}}'")
-    try:
-        hc = json.loads(raw)
-        env['containers'][name] = {
-            'nano_cpus': hc.get('NanoCpus'),
-            'cpu_quota': hc.get('CpuQuota'),
-            'memory_bytes': hc.get('Memory'),
-        }
-    except Exception:
-        env['containers'][name] = {}
-
-fp = sh("docker exec ecoshield-gateway sh -c 'curl -fsS http://localhost:2019/config/'")
-try:
-    env['frankenphp'] = json.loads(fp)['apps']['frankenphp']
-except Exception:
-    env['frankenphp'] = {}
-
-# Le pool qui tourne, compté par l'API d'admin : depuis FrankenPHP 1.13, la
-# configuration ci-dessus (`num_threads`) ne compte plus les workers.
-th = sh("docker exec ecoshield-gateway sh -c 'curl -fsS http://localhost:2019/frankenphp/threads'")
-try:
-    states = json.loads(th)['ThreadDebugStates']
-    pool_workers = sum(1 for state in states if state.get('Name', '').startswith('Worker'))
-    env['frankenphp_threads'] = {'total': len(states), 'workers': pool_workers, 'regular': len(states) - pool_workers}
-except Exception:
-    env['frankenphp_threads'] = {}
-
-env['gateway_env'] = {
-    k: sh(f"docker exec ecoshield-gateway sh -c 'printenv {k}'")
-    for k in ('WORKER_COUNT', 'PHP_NUM_THREADS', 'MAX_REQUESTS', 'ECOSHIELD_DIAGNOSTICS', 'APP_ENV')
-}
-
-with open(sys.argv[1], 'w') as fh:
-    json.dump(env, fh, indent=2)
-print(f"  environnement -> {sys.argv[1]}")
-PY
+  # La capacité du sujet, relevée sur le pool qui tourne et non supposée.
+  python3 -I -c '
+import json, sys
+pool = json.load(open(sys.argv[1])).get("threads") or {}
+print("  FrankenPHP    {total} threads PHP : {workers} workers + {regular} ordinaires".format(**pool) if pool
+      else "  FrankenPHP    pool inconnu")
+' "$OUT/perf-machine-client.json"
 }
 
 # ---------------------------------------------------------------------------
 # Le soak
 # ---------------------------------------------------------------------------
 run_soak() {
-  say "préchauffe (${WARMUP})"
-  # Scénario DÉDIÉ, qui n'écrit aucun résumé. Réutiliser `soak.js` pour
-  # préchauffer produisait `perf-soak.json` dès la chauffe : un soak interrompu
-  # aurait alors laissé le résumé de la préchauffe en place, et le rapport aurait
-  # publié la chauffe comme s'il s'agissait de la mesure. Voir l'en-tête de
-  # `bench/k6/lib/warmup.js`.
-  k6 run --quiet \
-    -e TARGET="$TARGET" -e RATE=100 -e DURATION="$WARMUP" \
-    bench/k6/lib/warmup.js >/dev/null 2>&1 || true
+  warm_up
 
   say "repos (${SETTLE}s) avant le premier relevé"
   # Voir l'en-tête : sans ce repos, la fenêtre démarre sur le pic de la
@@ -238,51 +247,33 @@ run_soak() {
   sleep "$SETTLE"
 
   say 'démarrage des relevés mémoire'
-  bench/scripts/sample-memory.sh "$GATEWAY_CT" "$OUT/perf-rss-gateway.csv" 5 &
-  local rss_gw=$!
-  bench/scripts/sample-memory.sh "$FPM_CT" "$OUT/perf-rss-fpm.csv" 5 &
-  local rss_fpm=$!
-  bench/scripts/sample-worker-heap.sh "${TARGET}/__ecoshield/memory" "$OUT/perf-heap.csv" 2 &
-  local heap=$!
-
-  stop_samplers() {
-    kill "$rss_gw" "$rss_fpm" "$heap" 2>/dev/null || true
-    wait "$rss_gw" "$rss_fpm" "$heap" 2>/dev/null || true
-  }
-  trap stop_samplers EXIT
+  sample client sample-memory.sh "$OUT/perf-rss-gateway.csv" "$GATEWAY_CT" 5
+  sample client sample-memory.sh "$OUT/perf-rss-fpm.csv" "$FPM_CT" 5
+  # Le tas se lit par HTTP, d'ici : un `docker exec` par relevé chargerait la machine mesurée.
+  sample generator sample-worker-heap.sh "$OUT/perf-heap.csv" "${TARGET}/__ecoshield/memory" 2
 
   say "soak : ${RATE} req/s pendant ${DURATION} (modèle ouvert)"
-  k6 run \
-    -e TARGET="$TARGET" -e RATE="$RATE" -e DURATION="$DURATION" \
+  measure -e RATE="$RATE" -e DURATION="$DURATION" \
     bench/k6/scenarios/soak.js 2>&1 | tee "$OUT/perf-soak-k6.txt"
 
   stop_samplers
-  trap - EXIT
 
   # Le compte des sockets en TIME_WAIT tranche empiriquement la question de
   # l'épuisement des ports éphémères, plutôt que de la supposer réglée.
   local tw
-  tw="$(netstat -an 2>/dev/null | grep -c 'TIME_WAIT' || echo 0)"
-  echo "  sockets TIME_WAIT sur l hôte après la charge : ${tw}" | tee "$OUT/perf-sockets.txt"
+  if command -v ss >/dev/null; then
+    tw="$(ss -Htan state time-wait | wc -l | tr -d ' ')"
+  else
+    tw="$(netstat -an 2>/dev/null | grep -c 'TIME_WAIT' || true)"
+  fi
+  echo "  sockets TIME_WAIT sur le générateur après la charge : ${tw}" | tee "$OUT/perf-sockets.txt"
 }
 
 # ---------------------------------------------------------------------------
 # Échelle de débit — où la latence se dégrade, et où le GÉNÉRATEUR décroche
 # ---------------------------------------------------------------------------
 run_ladder() {
-  say "préchauffe (${WARMUP})"
-  k6 run --quiet -e TARGET="$TARGET" -e RATE=100 -e DURATION="$WARMUP" \
-    bench/k6/lib/warmup.js >/dev/null 2>&1 || true
-
-  say "repos (${SETTLE}s)"
-  sleep "$SETTLE"
-
-  say 'démarrage des relevés mémoire'
-  bench/scripts/sample-memory.sh "$GATEWAY_CT" "$OUT/perf-ladder-rss-gateway.csv" 5 &
-  local rss_gw=$!
-  bench/scripts/sample-memory.sh "$FPM_CT" "$OUT/perf-ladder-rss-fpm.csv" 5 &
-  local rss_fpm=$!
-  trap 'kill "$rss_gw" "$rss_fpm" 2>/dev/null || true' EXIT
+  warm_up
 
   # UNE charge à la fois, avec un repos entre les deux : l'échelle de la
   # passerelle et celle du monolithe ne doivent jamais tourner ensemble, sinon
@@ -292,27 +283,29 @@ run_ladder() {
     say "repos (${SETTLE}s) avant l'échelle « ${workload} »"
     sleep "$SETTLE"
 
-    say "échelle : [${RATES}] req/s x ${STEP_DURATION}, charge « ${workload} »"
+    sample client sample-memory.sh "$OUT/perf-ladder-${workload}-rss-gateway.csv" "$GATEWAY_CT" 5
+    sample client sample-memory.sh "$OUT/perf-ladder-${workload}-rss-fpm.csv" "$FPM_CT" 5
+    # Qui a cédé, du sujet ou du générateur : le rapport le lit ici.
+    sample client sample-cpu.sh "$OUT/perf-ladder-${workload}-cpu-client.csv" 2
+    if [[ -n "$CLIENT" ]]; then
+      sample generator sample-cpu.sh "$OUT/perf-ladder-${workload}-cpu-generator.csv" 2
+    fi
+
+    say "échelle : [${RATES}] req/s x ${STEP_DURATION}, préchauffe ${STEP_WARMUP} par marche, charge « ${workload} »"
     # Une seule exécution k6 par charge : les marches sont découpées par
     # ÉTIQUETTE, pas par horodatage, donc aucun redécoupage n'est nécessaire.
-    k6 run \
-      -e TARGET="$TARGET" -e LEGACY_TARGET="$LEGACY_TARGET" \
-      -e RATES="$RATES" -e STEP_DURATION="$STEP_DURATION" \
+    measure -e RATES="$RATES" -e STEP_DURATION="$STEP_DURATION" -e STEP_WARMUP="$STEP_WARMUP" \
       -e WORKLOAD="$workload" \
       bench/k6/scenarios/ladder.js 2>&1 | tee "$OUT/perf-ladder-${workload}-k6.txt"
+    stop_samplers
   done
-
-  kill "$rss_gw" "$rss_fpm" 2>/dev/null || true
-  trap - EXIT
 }
 
 # ---------------------------------------------------------------------------
 # Courbe mémoire — l'empreinte en fonction de la CONCURRENCE
 # ---------------------------------------------------------------------------
 run_memscale() {
-  say "préchauffe (${WARMUP})"
-  k6 run --quiet -e TARGET="$TARGET" -e RATE=100 -e DURATION="$WARMUP" \
-    bench/k6/lib/warmup.js >/dev/null 2>&1 || true
+  warm_up
 
   # UNE marche à la fois, et UN sujet à la fois.
   #
@@ -321,7 +314,7 @@ run_memscale() {
   # marche est aussi une exécution k6 distincte, avec son propre relevé RSS —
   # ce qui évite d'avoir à retrouver les frontières des marches dans un CSV
   # continu, exercice d'horodatage où une erreur ne se voit pas.
-  local subject vus label rss_csv sampler container
+  local subject vus label container
   for subject in $MEMSCALE_SUBJECTS; do
     # Le conteneur RELEVÉ est celui qui sert la charge : mesurer le RSS de la
     # passerelle pendant qu'on charge le monolithe rendrait une courbe plate qui
@@ -333,7 +326,6 @@ run_memscale() {
 
     for vus in ${VUS_STEPS//,/ }; do
       label="memscale-${subject}-c${vus}"
-      rss_csv="$OUT/perf-${label}-rss.csv"
 
       say "repos (${SETTLE}s) avant la marche ${subject} c=${vus}"
       # Le repos AVANT chaque marche est ce qui rend les points comparables :
@@ -341,18 +333,14 @@ run_memscale() {
       # et la courbe monterait toute seule.
       sleep "$SETTLE"
 
-      bench/scripts/sample-memory.sh "$container" "$rss_csv" 3 &
-      sampler=$!
+      sample client sample-memory.sh "$OUT/perf-${label}-rss.csv" "$container" 3
 
       printf '  %-10s c=%-4s ' "$subject" "$vus"
-      k6 run --quiet \
-        -e TARGET="$TARGET" -e LEGACY_TARGET="$LEGACY_TARGET" \
-        -e SUBJECT="$subject" -e VUS_STEPS="$vus" \
+      load --quiet -e SUBJECT="$subject" -e VUS_STEPS="$vus" \
         -e STEP_DURATION="$STEP_DURATION" -e LABEL="$label" \
         bench/k6/scenarios/memscale.js 2>&1 | grep -E 'latence|requêtes' || true
 
-      kill "$sampler" 2>/dev/null || true
-      wait "$sampler" 2>/dev/null || true
+      stop_samplers
     done
   done
 }
@@ -362,15 +350,17 @@ run_memscale() {
 # ---------------------------------------------------------------------------
 run_perimeter() {
   say "périmètre : assertions négatives (${REPEATS} répétitions)"
-  k6 run \
-    -e TARGET="$TARGET" -e REPEATS="$REPEATS" \
-    bench/k6/scenarios/perimeter.js 2>&1 | tee "$OUT/perf-perimeter-k6.txt"
+  load -e REPEATS="$REPEATS" \
+    bench/k6/scenarios/perimeter.js 2>&1 | tee "$OUT/perf-perimeter-k6.txt" || VERDICT=1
 
   say 'périmètre : cadrage des messages (socket brute)'
-  bench/scripts/perimeter-raw.sh localhost "$GATEWAY_PORT"
+  local address="${TARGET#*://}"
+  address="${address%%/*}"
+  bench/scripts/perimeter-raw.sh "${address%:*}" "${address##*:}" || VERDICT=1
 }
 
 # ---------------------------------------------------------------------------
+VERDICT=0
 preflight
 environment_snapshot
 
@@ -389,5 +379,6 @@ case "$MODE" in
 esac
 
 say 'analyse'
-python3 bench/scripts/perf-report.py "$OUT" | tee "$OUT/PERF-REPORT.md" >/dev/null
+python3 -I bench/scripts/perf-report.py "$OUT" > "$OUT/PERF-REPORT.md"
 echo "  rapport -> $OUT/PERF-REPORT.md"
+exit "$VERDICT"

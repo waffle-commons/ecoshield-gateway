@@ -141,6 +141,8 @@ services:
     # mesure, et la laisser illimitée rendrait le résultat ininterprétable.
     environment:
       PHP_MEMORY_LIMIT: '256M'
+      # Le plafond d'enfants PHP-FPM (legacy/php-fpm/www.conf), à régler sur la machine.
+      FPM_MAX_CHILDREN: '${FPM_MAX_CHILDREN:-64}'
 
   # L'image et le digest du squelette du framework ; la CI lance la même.
   redis:
