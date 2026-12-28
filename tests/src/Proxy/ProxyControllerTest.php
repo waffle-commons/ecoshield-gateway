@@ -17,11 +17,11 @@ use AppTests\Helper\ThrowingClient;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\StreamInterface;
-use Psr\Log\NullLogger;
 use Waffle\Commons\Contracts\CircuitBreaker\Exception\CircuitOpenExceptionInterface;
 use Waffle\Commons\Http\Factory\StreamFactory;
 use Waffle\Commons\Http\Response;
 use Waffle\Commons\Http\Stream;
+use Waffle\Commons\HttpClient\Resilience\CircuitObservers;
 
 #[CoversClass(ProxyController::class)]
 #[CoversClass(HopByHopHeaders::class)]
@@ -112,7 +112,7 @@ final class ProxyControllerTest extends TestCase
             $transport,
             new StubConfig(),
             new StubCircuitStorage(allow: false),
-            new NullLogger(),
+            new CircuitObservers(),
         );
 
         try {
@@ -138,7 +138,7 @@ final class ProxyControllerTest extends TestCase
                 'waffle.http_client.resilience.max_delay_ms' => '1',
             ]),
             null,
-            new NullLogger(),
+            new CircuitObservers(),
         );
         $body = new StreamFactory()->createStream('payload');
 

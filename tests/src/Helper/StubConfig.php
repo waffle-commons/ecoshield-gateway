@@ -7,7 +7,7 @@ namespace AppTests\Helper;
 use Waffle\Commons\Contracts\Config\ConfigInterface;
 
 /**
- * Configuration en dur, pour les tests qui n'ont besoin que d'une clé.
+ * Configuration en dur, pour les tests qui n'ont besoin que de quelques clés.
  *
  * Une doublure concrète plutôt qu'un mock : PHPUnit 12.5 signale les mocks sans
  * attente, et une configuration n'a rien à vérifier — elle a des valeurs à
@@ -18,9 +18,11 @@ final readonly class StubConfig implements ConfigInterface
 {
     /**
      * @param array<string, string> $values
+     * @param array<string, list<int|string>> $lists
      */
     public function __construct(
         private array $values = [],
+        private array $lists = [],
     ) {}
 
     #[\Override]
@@ -43,7 +45,7 @@ final readonly class StubConfig implements ConfigInterface
     #[\Override]
     public function getArray(string $key, ?array $default = null): ?array
     {
-        return $default;
+        return $this->lists[$key] ?? $default;
     }
 
     #[\Override]

@@ -163,7 +163,8 @@ Un banc qui ne publie que ses bons résultats n'est pas un banc. Cinq réserves,
 | Standards | **PSR-7 / PSR-15 / PSR-16 / PSR-17 / PSR-18** | Aucun couplage propriétaire : le proxy accepte tout client conforme |
 | Résilience | **Limiteur de débit, reprises, disjoncteur** (`waffle-commons` NET-01/02/03) | État partagé dans Redis entre workers et instances |
 | Cache | **PSR-16** (Redis en production) | Partagé entre workers et entre instances ; une panne de Redis le contourne |
-| Qualité | **Mago** 0 diagnostic · **189 tests, 100 %** · **igor-php 0 KO** | Portes bloquantes, pas indicatives |
+| Exploitation | **Sondes, arrêt propre, métriques Prometheus** (`waffle-commons` OPS-01/02, OBS-01) | Une instance se retire du répartiteur avant de s'arrêter, et dit ce qu'elle fait |
+| Qualité | **Mago** 0 diagnostic · **227 tests, 100 %** · **igor-php 0 KO** | Portes bloquantes, pas indicatives |
 
 **La passerelle ne passe que par la surface publique du framework.** Le proxy et le Shield ne
 connaissent que des interfaces PSR et des contrats `waffle-commons/contracts` ; les fabriques
@@ -234,14 +235,16 @@ nombreuses, et leur statut est explicite — il faut savoir lesquelles retirer a
 
 | Route | Statut | Comportement |
 |---|---|---|
-| `GET /__ecoshield/health` | **exploitation** | Sonde de vivacité. Rend compte de **la passerelle seule** : elle ne doit pas se déclarer malade parce que l'amont est tombé. |
+| `GET /healthz`, `GET /readyz` | **exploitation** | Les sondes de l'orchestrateur, vivacité et disponibilité (§ *Exploitation*). La passerelle y répond elle-même : elles ne sont jamais relayées. |
+| `GET /waffle-metrics` | **exploitation, fermée par défaut** | Les métriques au format Prometheus, avec le jeton `METRICS_TOKEN`. Sans lui, un chemin comme un autre : relayé au monolithe. |
+| `GET /__ecoshield/health` | **exploitation** | Rend compte de **la passerelle seule** : elle ne doit pas se déclarer malade parce que l'amont est tombé. |
 | `GET /__ecoshield/memory` | **diagnostic, fermée par défaut** | Publie le tas PHP du worker. Ouverte uniquement si `ECOSHIELD_DIAGNOSTICS` est vrai ; répond 404 sinon. Publier son empreinte mémoire en permanence renseignerait un attaquant sur l'effet de ses requêtes. |
 | `GET /api/products/{id}` | **démonstration, fermée par défaut** | Ouverte uniquement si `ECOSHIELD_RESCUE` est vrai (le banc, le laboratoire, `docker-compose.dev.yml`) ; fermée, la requête est relayée au monolithe comme toute autre. Route reprise à charge utile **statique**. Elle illustre le coût du chemin, pas un domaine métier. |
 | `GET /api/users/{id}` | **démonstration, fermée par défaut** | Même drapeau que la précédente. Route reprise servant de la **vraie donnée**, via le pool relationnel, **derrière le Shield** : un hit ne touche pas la base. Elle lit une table `users` que **seul le jeu d'amorçage du banc** alimente : sans base configurée, le pool étant paresseux, elle répond **503**, jamais mis en cache, et le reste de la passerelle fonctionne normalement. |
 | `{path}` *(toutes méthodes)* | **cœur du produit** | Attrape-tout de priorité minimale : Shield puis proxy vers le monolithe, par le client résilient (délais bornés, reprises des seules méthodes idempotentes, disjoncteur). C'est la route qui ne se retire pas. |
 
-**Toutes les routes passent par le limiteur de débit**, sondes comprises : 600 requêtes par minute
-et par adresse cliente par défaut, puis `429` avec `Retry-After`.
+**Tout le trafic passe par le limiteur de débit** : 600 requêtes par minute et par adresse cliente
+par défaut, puis `429` avec `Retry-After`. Les sondes et la page des métriques n'y comptent pas.
 
 > **Les deux routes de démonstration sont à supprimer** quand vous reprenez vos propres routes.
 > Elles existent pour que le banc et le laboratoire mesurent quelque chose de comparable, et pour
@@ -294,7 +297,8 @@ Le déploiement passe par l'environnement (voir [`.env.example`](./.env.example)
 limiteur), `TRUSTED_PROXIES` (les proxys devant la passerelle : **à renseigner derrière un
 répartiteur de charge**, sinon tous les clients partagent un seau), `WORKER_COUNT`, `MAX_REQUESTS`,
 et pour la route reprise `DB_*`, dont `DB_PING_FRESHNESS_MS` et les délais d'une base qui ne répond
-plus (`DB_CONNECT_TIMEOUT`, `DB_STATEMENT_TIMEOUT_MS`, `DB_TCP_USER_TIMEOUT_MS`).
+plus (`DB_CONNECT_TIMEOUT`, `DB_STATEMENT_TIMEOUT_MS`, `DB_TCP_USER_TIMEOUT_MS`). Pour l'exploitation :
+`READINESS_REQUIRED`, `METRICS_TOKEN`, `CADDY_SHUTDOWN_DELAY` et `CADDY_GRACE_PERIOD` (ci-dessous).
 
 Le monolithe reçoit dans `X-Forwarded-For` l'adresse du pair que la passerelle a vu, précédée de la
 chaîne reçue **seulement** quand ce pair est l'un des `TRUSTED_PROXIES` ; d'un autre pair, la chaîne
@@ -306,6 +310,57 @@ quota du limiteur (`waffle.security.rate_limit.*`), délais, reprises et disjonc
 (`waffle.http_client.*` — les clés du framework), durée de vie et taille maximale du Shield
 (`gateway.shield.*`), Shield sur la route reprise (`gateway.rescue.cache`).
 
+### Exploitation : sondes, arrêt propre, métriques
+
+**Deux sondes.** `/healthz` dit que le worker répond : c'est la sonde de vivacité. `/readyz` dit que
+l'instance peut recevoir du trafic : c'est celle du répartiteur.
+
+```bash
+curl localhost:8099/healthz      # {"status":"ok"}
+curl localhost:8099/readyz       # {"status":"ok"}, ou 503 pendant l'arrêt
+```
+
+**Aucune dépendance n'est indispensable par défaut, et `/readyz` n'en interroge alors aucune.** La
+passerelle relaie sans Redis ni base, et toutes les instances les partagent : une panne, ou une simple
+lenteur, les retirerait toutes du répartiteur à la fois. Un déploiement qui ne se passe pas de l'une
+d'elles la déclare : `READINESS_REQUIRED=cache` (Redis), `db.pool` (la base), ou les deux séparées par
+une virgule. `/readyz` l'interroge alors à chaque appel, et donne son état au porteur du jeton
+`METRICS_TOKEN`.
+
+**Un arrêt qui ne perd aucune requête.** À `SIGTERM`, `/readyz` répond 503 pendant
+`CADDY_SHUTDOWN_DELAY` (5 s dans le compose) alors que la passerelle sert encore : le répartiteur la
+retire. Les ports ferment ensuite, et les requêtes en cours ont `CADDY_GRACE_PERIOD` (25 s) pour finir.
+L'orchestrateur attend donc plus longtemps que la somme des deux avant de tuer le conteneur : 35 s
+(`stop_grace_period`) dans le compose. Il faut au moins deux instances derrière un répartiteur qui suit
+`/readyz` ; redémarrer la seule instance reste une coupure.
+
+Sous Kubernetes, le hook `preStop` fait la bascule avant `SIGTERM`, et `CADDY_SHUTDOWN_DELAY` reste à
+`0s` :
+
+```yaml
+terminationGracePeriodSeconds: 35
+containers:
+  - name: gateway
+    livenessProbe: { httpGet: { path: /healthz, port: 80 } }
+    readinessProbe: { httpGet: { path: /readyz, port: 80 }, periodSeconds: 5, timeoutSeconds: 3, failureThreshold: 1 }
+    lifecycle:
+      preStop: { exec: { command: ['sh', '-c', 'touch /tmp/waffle-draining && sleep 5'] } }
+```
+
+**Les métriques.** `/waffle-metrics` les donne au format Prometheus, pour toute l'instance : les
+compteurs vivent dans la mémoire partagée d'APCu, que tous les workers lisent. La page est fermée tant
+que `METRICS_TOKEN` est vide (`openssl rand -hex 32` ; un jeton faible refuse le démarrage).
+
+| Métrique | Ce qu'elle dit |
+|---|---|
+| `waffle_http_requests_total{method,status}` | Le trafic, sous le statut que le client a reçu. Les sondes et cette page n'y comptent pas |
+| `waffle_http_request_duration_seconds{method}` | La durée de traitement : somme et nombre |
+| `ecoshield_shield_responses_total{verdict}` | Les réponses par verdict du Shield. `HIT` : servies sans le monolithe |
+| `waffle_circuit_state{circuit}`, `waffle_circuit_transitions_total{circuit,to}` | Le disjoncteur de l'amont : son état, et chaque changement |
+| `waffle_ratelimit_denials_total{mode}` | Les refus du limiteur |
+| `waffle_circuit_storage_errors_total`, `waffle_ratelimit_storage_errors_total` | Redis injoignable : le disjoncteur et le limiteur laissent alors passer |
+| `waffle_memory_usage_bytes`, `waffle_memory_peak_bytes`, `waffle_gc_*` | Le worker qui répond, et lui seul |
+
 ---
 
 ## 🗺️ État et périmètre
@@ -314,8 +369,8 @@ quota du limiteur (`waffle.security.rate_limit.*`), délais, reprises et disjonc
 la limitation de débit, les reprises et le disjoncteur du framework, éprouvés dans le laboratoire
 (panne du monolithe, panne de Redis, rafales).
 
-**Pour la `0.3.0` (bêta) :** sondes `/healthz` et `/readyz` du framework et vidange propre à l'arrêt,
-métriques, et la campagne FinOps complète dans la configuration de production.
+**Dans la `0.3.0` (bêta), en préparation :** les sondes `/healthz` et `/readyz`, l'arrêt propre et les
+métriques sont là. Reste la campagne FinOps complète, dans la configuration de production.
 
 **Volontairement absent, et documenté comme tel :** passthrough WebSocket, répartition sur
 plusieurs amonts, authentification de bord.

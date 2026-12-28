@@ -296,7 +296,8 @@ jobs:
     needs: [build, mago_lint, mago_analyze, mago_guard, igor_php, secret_scan, sbom_generate, security_scan]
     runs-on: ${{ matrix.operating-system }}
     # The pool, breaker and limiter tests run against a real Redis (atomic Lua
-    # scripts): the same image and digest as the compose stack.
+    # scripts), and the database timeouts against a real PostgreSQL: the same images
+    # and digests as the compose stacks.
     services:
       redis:
         image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
@@ -304,8 +305,19 @@ jobs:
           - 6379:6379
         options: >-
           --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+      postgres:
+        image: postgres:17-alpine@sha256:526f86d93c6ea08fd3f1fe5605650cacc781b2c6013169a0ad8f42c7d3d84f32
+        env:
+          POSTGRES_DB: bench
+          POSTGRES_USER: bench
+          POSTGRES_PASSWORD: bench
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U bench" --health-interval 5s --health-timeout 3s --health-retries 10
     env:
       ECOSHIELD_TEST_REDIS_DSN: 'redis://127.0.0.1:6379'
+      ECOSHIELD_TEST_DATABASE_URL: 'pgsql://bench:bench@127.0.0.1:5432/bench'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
@@ -316,7 +328,9 @@ jobs:
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: ${{ matrix.php-version }}
-          extensions: mbstring, intl, xml, opcache, redis
+          extensions: mbstring, intl, xml, opcache, redis, apcu, pdo_pgsql
+          # The metrics live in APCu, which the CLI leaves off by default.
+          ini-values: apc.enable_cli=1
           coverage: xdebug
           tools: composer:2.11.2@sha256:dd158c0afd41d15fac89e1b4e47b5d42911fe316c3687cd5edac98319b25d028
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

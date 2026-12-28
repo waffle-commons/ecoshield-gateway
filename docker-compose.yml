@@ -69,6 +69,16 @@ services:
       # renseigner, sinon tous les clients partagent le seau du limiteur et le
       # monolithe ne reçoit plus la chaîne X-Forwarded-For du répartiteur.
       TRUSTED_PROXIES: '${TRUSTED_PROXIES:-}'
+      # Dépendances sans lesquelles l'instance quitte le répartiteur (`/readyz` répond
+      # 503) : `cache` (Redis), `db.pool` (la base), séparées par des virgules. Vide :
+      # la passerelle relaie sans elles, et `/readyz` n'en interroge aucune.
+      READINESS_REQUIRED: '${READINESS_REQUIRED:-}'
+      # Jeton de la page des métriques (`/waffle-metrics`) et du rapport détaillé de
+      # `/readyz` : `openssl rand -hex 32`. Vide, la page est fermée à tous.
+      METRICS_TOKEN: '${METRICS_TOKEN:-}'
+      # L'arrêt propre, sans hook d'arrêt : à SIGTERM, `/readyz` répond 503 pendant ce
+      # délai, le temps qu'un répartiteur retire l'instance, puis les ports ferment.
+      CADDY_SHUTDOWN_DELAY: '${CADDY_SHUTDOWN_DELAY:-5s}'
       # Routes de démonstration (`/api/products/{id}`, `/api/users/{id}`) :
       # fermées par défaut, elles relaient au monolithe comme toute autre route.
       # `ECOSHIELD_RESCUE=1 docker compose up -d` les ouvre pour une démonstration.
@@ -84,6 +94,9 @@ services:
       # comparable — la mémoire, elle, reste le résultat intéressant, puisque la
       # passerelle tient cette concurrence sans que son empreinte suive.
       WORKER_COUNT: '${WORKER_COUNT:-16}'
+    # 5 s de bascule, puis 25 s pour les requêtes en cours (`grace_period`, Caddyfile) :
+    # Docker ne tue le conteneur qu'après.
+    stop_grace_period: 35s
     ports:
       - '${GATEWAY_PORT:-8099}:80'
     depends_on:
@@ -92,8 +105,10 @@ services:
     # La sonde interroge la passerelle SEULE : elle ne doit pas se déclarer
     # malade parce que le monolithe est tombé, sans quoi l'orchestrateur
     # redémarrerait le seul composant encore capable de servir du cache.
+    # `/healthz` ne touche aucune dépendance, et ne compte ni dans le quota ni
+    # dans les métriques du trafic.
     healthcheck:
-      test: ['CMD', 'curl', '-fsS', '-H', 'Host: localhost', 'http://127.0.0.1/__ecoshield/health']
+      test: ['CMD', 'curl', '-fsS', 'http://127.0.0.1/healthz']
       interval: 10s
       timeout: 3s
       retries: 5

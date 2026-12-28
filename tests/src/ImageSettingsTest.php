@@ -30,6 +30,16 @@ final class ImageSettingsTest extends TestCase
         self::assertMatchesRegularExpression('/^fatal_error_backtraces = 0$/m', $ini);
     }
 
+    /** Les métriques vivent dans la mémoire partagée d'APCu : sans elle, la page ne compterait rien. */
+    #[Test]
+    public function the_image_carries_the_shared_memory_of_the_metrics(): void
+    {
+        $dockerfile = file_get_contents(dirname(__DIR__, 2) . '/docker/Dockerfile');
+        self::assertIsString($dockerfile);
+
+        self::assertMatchesRegularExpression('/^    && install-php-extensions [^\n]*\bapcu\b/m', $dockerfile);
+    }
+
     #[Test]
     public function php_knows_the_backtrace_directive(): void
     {

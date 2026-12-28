@@ -53,6 +53,32 @@ final class ProductionComposeTest extends TestCase
         self::assertSame(['/tmp', '/config', '/data', '/app/var'], $targets);
     }
 
+    /**
+     * L'arrêt laisse au répartiteur le temps de retirer l'instance (5 s), puis aux
+     * requêtes en cours celui de finir (25 s, le `grace_period` de la Caddyfile) :
+     * Docker n'envoie SIGKILL qu'après leur somme.
+     */
+    #[Test]
+    public function docker_waits_longer_than_the_drain(): void
+    {
+        $gateway = ComposeFiles::gateway('docker-compose.yml');
+        $environment = $gateway['environment'] ?? null;
+        self::assertIsArray($environment);
+
+        self::assertSame('${CADDY_SHUTDOWN_DELAY:-5s}', $environment['CADDY_SHUTDOWN_DELAY'] ?? null);
+        self::assertSame('35s', $gateway['stop_grace_period'] ?? null);
+    }
+
+    /** La page des métriques est fermée tant que l'exploitant n'a pas donné de jeton. */
+    #[Test]
+    public function the_metrics_token_comes_from_the_operator(): void
+    {
+        $environment = ComposeFiles::gateway('docker-compose.yml')['environment'] ?? null;
+        self::assertIsArray($environment);
+
+        self::assertSame('${METRICS_TOKEN:-}', $environment['METRICS_TOKEN'] ?? null);
+    }
+
     #[Test]
     public function the_development_overlay_lifts_the_hardening(): void
     {

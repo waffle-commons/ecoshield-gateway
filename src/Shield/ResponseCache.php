@@ -12,6 +12,8 @@ use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Waffle\Commons\Contracts\Cache\CacheInterface;
 use Waffle\Commons\Contracts\Cache\Exception\CacheBackendUnavailableExceptionInterface;
+use Waffle\Commons\Contracts\Telemetry\Metrics\MetricsRegistryInterface;
+use Waffle\Commons\Contracts\Telemetry\Metrics\NullMetricsRegistry;
 
 /**
  * Le « Shield » : cache des réponses du monolithe legacy (pilier 3).
@@ -44,6 +46,9 @@ final readonly class ResponseCache
     /** L'en-tête de réponse qui porte le verdict du Shield ({@see CacheVerdict}). */
     public const string HEADER = 'X-EcoShield-Cache';
 
+    /** Le compteur des réponses par verdict : la part de `HIT` est celle que le monolithe n'a pas servie. */
+    public const string RESPONSES_METRIC = 'ecoshield_shield_responses_total';
+
     /** Durée de vie d'une entrée, en secondes, quand `gateway.shield.ttl` ne la fixe pas. */
     public const int DEFAULT_TTL_SECONDS = 30;
 
@@ -59,6 +64,7 @@ final readonly class ResponseCache
         private int $ttlSeconds = self::DEFAULT_TTL_SECONDS,
         private int $maxBodyBytes = self::DEFAULT_MAX_BODY_BYTES,
         private LoggerInterface $logger = new NullLogger(),
+        private MetricsRegistryInterface $metrics = new NullMetricsRegistry(),
     ) {}
 
     /**
@@ -86,7 +92,7 @@ final readonly class ResponseCache
             return null;
         }
 
-        return self::mark($entry->toResponse($template, $this->streams), CacheVerdict::Hit);
+        return $this->mark($entry->toResponse($template, $this->streams), CacheVerdict::Hit);
     }
 
     /**
@@ -104,7 +110,7 @@ final readonly class ResponseCache
     public function store(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
     {
         if (!CachePolicy::isCacheable($request) || !CachePolicy::isStorable($response)) {
-            return self::mark($response, CacheVerdict::Bypass);
+            return $this->mark($response, CacheVerdict::Bypass);
         }
 
         $stream = $response->getBody();
@@ -113,7 +119,7 @@ final readonly class ResponseCache
         // Taille inconnue (réponse en flux) ou trop grande : on laisse passer
         // sans jamais matérialiser le corps — la garantie mémoire prime.
         if ($declared === null || $declared > $this->maxBodyBytes) {
-            return self::mark($response, CacheVerdict::Stream);
+            return $this->mark($response, CacheVerdict::Stream);
         }
 
         if ($stream->isSeekable()) {
@@ -132,15 +138,20 @@ final readonly class ResponseCache
                 'exception' => $unavailable,
             ]);
 
-            return self::mark($replayable, CacheVerdict::Bypass);
+            return $this->mark($replayable, CacheVerdict::Bypass);
         }
 
-        return self::mark($replayable, CacheVerdict::Miss);
+        return $this->mark($replayable, CacheVerdict::Miss);
     }
 
-    /** Rend le verdict du Shield observable, dans l'en-tête {@see self::HEADER}. */
-    private static function mark(ResponseInterface $response, CacheVerdict $verdict): ResponseInterface
+    /**
+     * Rend le verdict du Shield observable : pour le client, dans l'en-tête
+     * {@see self::HEADER} ; pour l'exploitant, dans le compteur {@see self::RESPONSES_METRIC}.
+     */
+    private function mark(ResponseInterface $response, CacheVerdict $verdict): ResponseInterface
     {
+        $this->metrics->increment(self::RESPONSES_METRIC, labels: ['verdict' => $verdict->value]);
+
         return $response->withHeader(self::HEADER, $verdict->value);
     }
 }

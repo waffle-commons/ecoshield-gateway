@@ -24,11 +24,9 @@ final class TrustedHostFactory
      */
     public static function middleware(ConfigInterface $config, bool $production): TrustedHostMiddleware
     {
-        // `getArray()` rend un tableau non typé : le middleware attend une
-        // list<string>, et une entrée non-chaîne dans l'allow-list serait un
-        // trou de sécurité silencieux plutôt qu'une erreur de configuration.
-        $trustedHosts = array_values(array_filter($config->getArray('waffle.trusted_hosts') ?? [], is_string(...)));
-
-        return new TrustedHostMiddleware($trustedHosts, allowEmpty: !$production);
+        return new TrustedHostMiddleware(
+            ConfigList::strings($config, 'waffle.trusted_hosts'),
+            allowEmpty: !$production,
+        );
     }
 }

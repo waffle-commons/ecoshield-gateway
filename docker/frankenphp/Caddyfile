@@ -1,4 +1,10 @@
 {
+	# Options globales de Caddy ajoutées au démarrage, sans changer l'image, comme dans
+	# la Caddyfile officielle de FrankenPHP. Une mesure y met `metrics` : la file
+	# d'attente et les threads occupés de FrankenPHP se lisent alors sur l'API d'admin
+	# (localhost:2019 dans le conteneur, jamais publiée).
+	{$CADDY_GLOBAL_OPTIONS}
+
 	# Le mode worker est déclaré ICI, explicitement.
 	#
 	# L'image officielle injecte bien `FRANKENPHP_CONFIG` dans SA Caddyfile par
@@ -31,6 +37,20 @@
 	}
 	order php_server before file_server
 
+	# Arrêt propre (OPS-02, RFC-023 §3.4). À SIGTERM, Caddy attend `shutdown_delay`,
+	# ferme ses ports, puis laisse aux requêtes en cours `grace_period` pour finir. Entre
+	# temps, `/readyz` répond 503 et le répartiteur cesse d'envoyer du trafic :
+	#  - sans hook d'arrêt (Docker, Compose), par CADDY_SHUTDOWN_DELAY et le bloc
+	#    @drainage plus bas, pendant que PHP sert le reste ;
+	#  - sous Kubernetes, par le hook preStop, avant SIGTERM :
+	#      ["sh", "-c", "touch /tmp/waffle-draining && sleep 5"]
+	#    et CADDY_SHUTDOWN_DELAY reste à 0s, son défaut.
+	# 25 s couvrent la requête la plus longue : le budget des reprises plus un transfert
+	# complet vers le monolithe (config/app.yaml). L'orchestrateur doit attendre plus
+	# longtemps que la somme des deux avant SIGKILL.
+	shutdown_delay {$CADDY_SHUTDOWN_DELAY:0s}
+	grace_period {$CADDY_GRACE_PERIOD:25s}
+
 	# Délais de lecture bornés : Caddy n'en a aucun par défaut pour le corps, qu'un
 	# thread FrankenPHP lit. Un client lent ne garde plus un worker indéfiniment ;
 	# un envoi légitime plus lent que 30 s demande d'augmenter CADDY_READ_BODY_TIMEOUT.
@@ -52,6 +72,17 @@
 	# plafond d'exploitation, réglable par CADDY_MAX_BODY_SIZE.
 	request_body {
 		max_size {$CADDY_MAX_BODY_SIZE:16MiB}
+	}
+
+	# Pendant `shutdown_delay` : le corps public de la sonde, sans passer par PHP.
+	@drainage {
+		path /readyz
+		vars {http.shutting_down} true
+	}
+	handle @drainage {
+		header Content-Type application/json
+		header Cache-Control no-store
+		respond `{"status":"unavailable"}` 503
 	}
 
 	php_server {

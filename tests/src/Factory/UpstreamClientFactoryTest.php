@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AppTests\Factory;
 
 use App\Factory\UpstreamClientFactory;
+use AppTests\Helper\RecordingMetrics;
 use AppTests\Helper\ScriptedClient;
 use AppTests\Helper\StubCircuitStorage;
 use AppTests\Helper\StubConfig;
@@ -15,7 +16,6 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\RequestInterface;
-use Psr\Log\NullLogger;
 use Redis;
 use Waffle\Commons\Contracts\CircuitBreaker\CircuitBreakerPolicy;
 use Waffle\Commons\Contracts\CircuitBreaker\Enum\CircuitState;
@@ -29,6 +29,8 @@ use Waffle\Commons\Http\Response;
 use Waffle\Commons\HttpClient\Exception\CircuitOpenException;
 use Waffle\Commons\HttpClient\Exception\NetworkException;
 use Waffle\Commons\HttpClient\Exception\SsrfException;
+use Waffle\Commons\HttpClient\Resilience\CircuitBreakerClient;
+use Waffle\Commons\HttpClient\Resilience\CircuitObservers;
 use Waffle\Commons\HttpClient\Resilience\RetryingClient;
 
 /**
@@ -49,7 +51,12 @@ final class UpstreamClientFactoryTest extends TestCase
     public function an_idempotent_request_is_retried_up_to_the_policy(): void
     {
         $transport = new ScriptedClient(new Response(statusCode: 200));
-        $client = UpstreamClientFactory::resilient($transport, new StubConfig(self::FAST), null, new NullLogger());
+        $client = UpstreamClientFactory::resilient(
+            $transport,
+            new StubConfig(self::FAST),
+            null,
+            new CircuitObservers(),
+        );
 
         try {
             $client->sendRequest(self::request('GET'));
@@ -63,7 +70,12 @@ final class UpstreamClientFactoryTest extends TestCase
     public function a_transient_failure_is_absorbed(): void
     {
         $transport = new ScriptedClient(new Response(statusCode: 200), failures: 1);
-        $client = UpstreamClientFactory::resilient($transport, new StubConfig(self::FAST), null, new NullLogger());
+        $client = UpstreamClientFactory::resilient(
+            $transport,
+            new StubConfig(self::FAST),
+            null,
+            new CircuitObservers(),
+        );
 
         self::assertSame(200, $client->sendRequest(self::request('PUT'))->getStatusCode());
         self::assertSame(2, $transport->calls);
@@ -78,7 +90,7 @@ final class UpstreamClientFactoryTest extends TestCase
 
         foreach (['POST', 'PATCH'] as $method) {
             $transport = new ScriptedClient(new Response(statusCode: 200));
-            $client = UpstreamClientFactory::resilient($transport, $config, null, new NullLogger());
+            $client = UpstreamClientFactory::resilient($transport, $config, null, new CircuitObservers());
 
             try {
                 $client->sendRequest(self::request($method));
@@ -94,7 +106,12 @@ final class UpstreamClientFactoryTest extends TestCase
     {
         $transport = new ScriptedClient(new Response(statusCode: 200), failures: 0);
         $storage = new StubCircuitStorage(allow: false);
-        $client = UpstreamClientFactory::resilient($transport, new StubConfig(self::FAST), $storage, new NullLogger());
+        $client = UpstreamClientFactory::resilient(
+            $transport,
+            new StubConfig(self::FAST),
+            $storage,
+            new CircuitObservers(),
+        );
 
         try {
             $client->sendRequest(self::request('GET'));
@@ -110,7 +127,12 @@ final class UpstreamClientFactoryTest extends TestCase
     {
         $transport = new ScriptedClient(new Response(statusCode: 200), failures: 1);
         $storage = new StubCircuitStorage();
-        $client = UpstreamClientFactory::resilient($transport, new StubConfig(self::FAST), $storage, new NullLogger());
+        $client = UpstreamClientFactory::resilient(
+            $transport,
+            new StubConfig(self::FAST),
+            $storage,
+            new CircuitObservers(),
+        );
 
         $client->sendRequest(self::request('GET'));
 
@@ -127,11 +149,29 @@ final class UpstreamClientFactoryTest extends TestCase
             $transport,
             new StubConfig(self::FAST),
             new StubCircuitStorage(down: true),
-            new NullLogger(),
+            new CircuitObservers(),
         );
 
         self::assertSame(200, $client->sendRequest(self::request('GET'))->getStatusCode());
         self::assertSame(1, $transport->calls);
+    }
+
+    /** Le circuit de l'amont est surveillé : ce qu'il vit se compte, sous le nom de son origine. */
+    #[Test]
+    public function the_circuit_reports_to_the_metrics_under_its_origin(): void
+    {
+        $metrics = new RecordingMetrics();
+        $client = UpstreamClientFactory::resilient(
+            new ScriptedClient(new Response(statusCode: 200), failures: 0),
+            new StubConfig(self::FAST),
+            new StubCircuitStorage(down: true),
+            new CircuitObservers(metrics: $metrics),
+        );
+
+        $client->sendRequest(self::request('GET'));
+
+        $labels = $metrics->labelsOf(CircuitBreakerClient::STORAGE_ERRORS_METRIC);
+        self::assertSame(['circuit' => 'http://legacy:80'], $labels[0] ?? null);
     }
 
     #[Test]
@@ -194,7 +234,7 @@ final class UpstreamClientFactoryTest extends TestCase
             new UriFactory()->createUri('http://legacy:80'),
             new ResponseFactory(),
             new StreamFactory(),
-            new NullLogger(),
+            new CircuitObservers(),
         ));
 
         $this->expectException(InvalidArgumentException::class);
@@ -203,7 +243,7 @@ final class UpstreamClientFactoryTest extends TestCase
             new UriFactory()->createUri('http://legacy:80'),
             new ResponseFactory(),
             new StreamFactory(),
-            new NullLogger(),
+            new CircuitObservers(),
         );
     }
 
@@ -267,7 +307,7 @@ final class UpstreamClientFactoryTest extends TestCase
             new UriFactory()->createUri($upstream),
             new ResponseFactory(),
             new StreamFactory(),
-            new NullLogger(),
+            new CircuitObservers(),
         );
     }
 

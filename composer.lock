@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "6395f29cf7209e81c5796c091854864c",
+    "content-hash": "a10d88d179d37abae00b9eb441fff7d5",
     "packages": [
         {
             "name": "predis/predis",
@@ -1330,6 +1330,60 @@
                 "source": "https://github.com/waffle-commons/security/tree/0.1.0-beta7"
             },
             "time": "2026-11-05T01:39:26+00:00"
+        },
+        {
+            "name": "waffle-commons/telemetry",
+            "version": "0.1.0-beta7",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/waffle-commons/telemetry.git",
+                "reference": "d6c890b683d43a089128d931ac6355e309baeae0"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/waffle-commons/telemetry/zipball/d6c890b683d43a089128d931ac6355e309baeae0",
+                "reference": "d6c890b683d43a089128d931ac6355e309baeae0",
+                "shasum": ""
+            },
+            "require": {
+                "php": "^8.5",
+                "waffle-commons/contracts": "self.version"
+            },
+            "require-dev": {
+                "carthage-software/mago": "^1.59",
+                "cyclonedx/cyclonedx-php-composer": "^6.2",
+                "igor-php/igor-php": "^0.10.1",
+                "nyholm/psr7": "^1.8",
+                "php-mock/php-mock-phpunit": "^2.16",
+                "phpunit/phpunit": "^12.5",
+                "vimeo/psalm": "^6.20"
+            },
+            "suggest": {
+                "ext-apcu": "To back MetricsRegistry with ApcuMetricStore — shared-memory counters that survive a worker request without living on the worker heap. Without it, wire NullMetricsRegistry instead."
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Waffle\\Commons\\Telemetry\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "authors": [
+                {
+                    "name": "Leslie Petrimaux",
+                    "email": "contact@waffle-commons.cloud"
+                }
+            ],
+            "description": "SDK-free enterprise telemetry for Waffle Commons: contract-first tracing no-ops, a Prometheus /waffle-metrics exporter, and stateless worker-metric collectors.",
+            "support": {
+                "issues": "https://github.com/waffle-commons/telemetry/issues",
+                "source": "https://github.com/waffle-commons/telemetry/tree/0.1.0-beta7"
+            },
+            "time": "2026-11-05T01:38:42+00:00",
+            "published-time": "2026-11-05T02:01:00+00:00"
         },
         {
             "name": "waffle-commons/utils",
@@ -3864,6 +3918,7 @@
         "waffle-commons/routing": 10,
         "waffle-commons/runtime": 10,
         "waffle-commons/security": 10,
+        "waffle-commons/telemetry": 10,
         "waffle-commons/utils": 10,
         "waffle-commons/waffle": 10
     },

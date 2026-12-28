@@ -6,6 +6,7 @@ namespace AppTests\Factory;
 
 use App\Factory\RateLimitFactory;
 use App\Security\AnonymousSecurityContext;
+use AppTests\Helper\RecordingMetrics;
 use AppTests\Helper\StubConfig;
 use AppTests\Helper\TestRedis;
 use AppTests\Helper\WarningRecorder;
@@ -17,6 +18,8 @@ use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
+use Waffle\Commons\Contracts\Telemetry\Metrics\MetricsRegistryInterface;
+use Waffle\Commons\Contracts\Telemetry\Metrics\NullMetricsRegistry;
 use Waffle\Commons\Http\Factory\ResponseFactory;
 use Waffle\Commons\Http\Factory\ServerRequestFactory;
 use Waffle\Commons\Security\Middleware\RateLimitMiddleware;
@@ -35,12 +38,15 @@ final class RateLimitFactoryTest extends TestCase
     public function there_is_no_middleware_unless_the_limiter_is_enabled(): void
     {
         foreach ([[], ['waffle.security.rate_limit.enabled' => 'false']] as $values) {
-            self::assertNull(RateLimitFactory::middleware(
+            $factory = new RateLimitFactory(
                 new StubConfig($values),
                 new AnonymousSecurityContext(),
                 new ResponseFactory(),
                 new NullLogger(),
-            ));
+            );
+
+            self::assertNull($factory->traffic());
+            self::assertNull($factory->readiness());
         }
     }
 
@@ -144,12 +150,82 @@ final class RateLimitFactoryTest extends TestCase
         self::assertSame([$client, $proxy], [$context['ip'] ?? null, $context['peer'] ?? null]);
     }
 
+    /** Un refus se compte aussi : la page des métriques le montre, sans l'adresse du client. */
+    #[Test]
+    public function a_refusal_is_counted(): void
+    {
+        $metrics = new RecordingMetrics();
+        $limiter = self::factory(['waffle.security.rate_limit.capacity' => '1'], metrics: $metrics)->traffic();
+        self::assertNotNull($limiter);
+        $client = self::address();
+
+        $limiter->process(self::request($client), self::ok());
+        self::assertSame([], $metrics->increments);
+        $limiter->process(self::request($client), self::ok());
+
+        self::assertSame([['mode' => 'limit']], $metrics->labelsOf(RateLimitMiddleware::DENIALS_METRIC));
+    }
+
+    /**
+     * `/readyz` interroge Redis et la base : elle a son seau, distinct de celui du
+     * trafic. Un autre chemin ne le vide pas, et n'y est jamais refusé.
+     */
+    #[Test]
+    public function the_readiness_probe_has_a_bucket_of_its_own(): void
+    {
+        $limiter = self::factory([
+            'waffle.security.rate_limit.capacity' => '1',
+            'waffle.security.rate_limit.probes.capacity' => '2',
+        ])->readiness();
+        self::assertNotNull($limiter);
+        $prober = self::address();
+
+        foreach ([1, 2, 3] as $ignored) {
+            self::assertSame(200, $limiter->process(self::request($prober), self::ok())->getStatusCode());
+        }
+
+        $probe = self::request($prober, path: '/readyz');
+        self::assertSame('2', $limiter->process($probe, self::ok())->getHeaderLine('RateLimit-Limit'));
+        self::assertSame(200, $limiter->process($probe, self::ok())->getStatusCode());
+        self::assertSame(429, $limiter->process($probe, self::ok())->getStatusCode());
+    }
+
+    /** La disponibilité ne dépend jamais du limiteur, même réglé pour refuser quand Redis tombe. */
+    #[Test]
+    public function a_redis_outage_never_refuses_a_readiness_probe(): void
+    {
+        $limiter = self::factory([
+            'waffle.security.rate_limit.redis_dsn' => 'redis://127.0.0.1:1',
+            'waffle.security.rate_limit.on_storage_failure' => 'closed',
+        ])->readiness();
+        self::assertNotNull($limiter);
+
+        self::assertSame(
+            200,
+            $limiter->process(self::request(self::address(), path: '/readyz'), self::ok())->getStatusCode(),
+        );
+    }
+
     /**
      * @param array<string, string> $overrides
      */
     private static function limiter(array $overrides, LoggerInterface $logger = new NullLogger()): RateLimitMiddleware
     {
-        $limiter = RateLimitFactory::middleware(
+        $limiter = self::factory($overrides, $logger)->traffic();
+        self::assertNotNull($limiter);
+
+        return $limiter;
+    }
+
+    /**
+     * @param array<string, string> $overrides
+     */
+    private static function factory(
+        array $overrides,
+        LoggerInterface $logger = new NullLogger(),
+        MetricsRegistryInterface $metrics = new NullMetricsRegistry(),
+    ): RateLimitFactory {
+        return new RateLimitFactory(
             new StubConfig([
                 'waffle.security.rate_limit.enabled' => 'true',
                 'waffle.security.rate_limit.redis_dsn' => TestRedis::dsn(),
@@ -158,15 +234,16 @@ final class RateLimitFactoryTest extends TestCase
             new AnonymousSecurityContext(),
             new ResponseFactory(),
             $logger,
+            $metrics,
         );
-        self::assertNotNull($limiter);
-
-        return $limiter;
     }
 
-    private static function request(string $peer, ?string $forwardedFor = null): ServerRequestInterface
-    {
-        $request = new ServerRequestFactory()->createServerRequest('GET', 'http://localhost/api/orders/1', [
+    private static function request(
+        string $peer,
+        ?string $forwardedFor = null,
+        string $path = '/api/orders/1',
+    ): ServerRequestInterface {
+        $request = new ServerRequestFactory()->createServerRequest('GET', 'http://localhost' . $path, [
             'REMOTE_ADDR' => $peer,
         ]);
 

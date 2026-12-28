@@ -30,6 +30,7 @@ use Waffle\Commons\Http\Factory\RequestFactory;
 use Waffle\Commons\Http\Factory\ResponseFactory;
 use Waffle\Commons\Http\Factory\StreamFactory;
 use Waffle\Commons\Http\Factory\UriFactory;
+use Waffle\Commons\HttpClient\Resilience\CircuitObservers;
 use Waffle\Commons\Log\StreamLogger;
 use Waffle\Commons\Pipeline\CoreRoutingMiddleware;
 use Waffle\Commons\Pipeline\Middleware\SecureHeadersMiddleware;
@@ -38,6 +39,7 @@ use Waffle\Commons\Routing\Router;
 use Waffle\Commons\Security\Container\SecureContainer;
 use Waffle\Commons\Security\Middleware\SecurityMiddleware;
 use Waffle\Commons\Security\Security;
+use Waffle\Commons\Telemetry\Middleware\TracingMiddleware;
 
 /**
  * Assemblage de la passerelle.
@@ -45,14 +47,14 @@ use Waffle\Commons\Security\Security;
  * Volontairement plus courte que la fabrique du squelette : une passerelle n'a
  * ni sessions, ni CSRF, ni pont d'authentification. Ce qu'elle a — un client
  * amont résilient, un limiteur de débit, un cache, le pool des routes reprises,
- * un routeur, un pipeline — est ici, et rien d'autre. Chaque service câblé correspond à une
- * phrase du README.
+ * les sondes et les métriques, un routeur, un pipeline — est ici, et rien d'autre.
+ * Chaque service câblé correspond à une phrase du README.
  *
  * L'assemblage tient en trois étapes : le conteneur et ses services
  * (`buildContainer`), le pipeline (`buildMiddleware`), puis le kernel qui les
  * réunit (`buildKernel`). Ce qu'elles partagent — la configuration, le journal,
- * les fabriques PSR-17, le cache, le contexte de sécurité — est construit une
- * seule fois, par le constructeur.
+ * les fabriques PSR-17, le cache, le contexte de sécurité, le pool, les
+ * métriques — est construit une seule fois, par le constructeur.
  */
 final readonly class AppKernelFactory
 {
@@ -79,6 +81,10 @@ final readonly class AppKernelFactory
 
     private AnonymousSecurityContext $securityContext;
 
+    private RelationalConnectionPoolInterface $pool;
+
+    private ObservabilityFactory $observability;
+
     /**
      * @param array<string, string> $envRegistry
      */
@@ -104,6 +110,18 @@ final readonly class AppKernelFactory
             self::cacheOptions($this->config, $root),
         );
         $this->securityContext = new AnonymousSecurityContext();
+
+        // La base des routes reprises : construite systématiquement, ouverte jamais. Le
+        // pool est paresseux, donc une passerelle sans `DB_HOST` ne paie rien pour cette
+        // ligne et se comporte exactement comme avant. Voir ConnectionPoolFactory.
+        $this->pool = ConnectionPoolFactory::create($this->config);
+        $this->observability = new ObservabilityFactory(
+            $this->config,
+            $this->logger,
+            $this->responseFactory,
+            $this->streamFactory,
+            ObservabilityFactory::sharedStore(),
+        );
     }
 
     /**
@@ -190,7 +208,7 @@ final readonly class AppKernelFactory
             $upstream,
             $this->responseFactory,
             $this->streamFactory,
-            $this->logger,
+            new CircuitObservers(metrics: $this->observability->metrics, logger: $this->logger),
         );
 
         // La piste X-Forwarded-For ne garde la chaîne reçue que d'un proxy de
@@ -217,14 +235,12 @@ final readonly class AppKernelFactory
                 maxBodyBytes: $this->config->getInt('gateway.shield.max_body_bytes')
                 ?? ResponseCache::DEFAULT_MAX_BODY_BYTES,
                 logger: $this->logger,
+                metrics: $this->observability->metrics,
             ),
         );
 
         // --- La base des routes reprises --------------------------------------
-        // Construit systématiquement, ouvert jamais : le pool est paresseux, donc
-        // une passerelle sans `DB_HOST` ne paie rien pour cette ligne et se
-        // comporte exactement comme avant. Voir ConnectionPoolFactory.
-        $container->set(RelationalConnectionPoolInterface::class, ConnectionPoolFactory::create($this->config));
+        $container->set(RelationalConnectionPoolInterface::class, $this->pool);
 
         // --- Sécurité, contrôleur attrape-tout --------------------------------
         $container->set(SecurityContextInterface::class, $this->securityContext);
@@ -240,27 +256,39 @@ final readonly class AppKernelFactory
     private function buildMiddleware(SecureContainer $container): MiddlewareStack
     {
         $stack = new MiddlewareStack();
+        $limits = new RateLimitFactory(
+            $this->config,
+            $this->securityContext,
+            $this->responseFactory,
+            $this->logger,
+            $this->observability->metrics,
+        );
 
         // Prepend : il doit envelopper tout ce qui suit, y compris le routage.
-        $stack->prepend(middleware: new ErrorHandlerMiddleware(
+        $errorHandler = new ErrorHandlerMiddleware(
             renderer: new JsonErrorRenderer($this->responseFactory, $this->debug),
             logger: $this->logger,
-        ));
+        );
+        $stack->prepend(middleware: $errorHandler);
 
-        // Le contrôle d'hôte, en tête : vide, l'allow-list ne le désactive qu'en
-        // développement. Voir TrustedHostFactory.
+        $this->mountObservability($stack, $limits);
+
+        // Le même gestionnaire d'erreurs, juste à l'intérieur du comptage : une
+        // exception (400 d'hôte, 502 du monolithe…) y devient la réponse que reçoit le
+        // client, et c'est ce statut qui est compté. Sans lui, elle traverserait le
+        // compteur et compterait pour un 500. Celui du dehors garde les pannes des
+        // middlewares qui le précèdent.
+        $stack->add(middleware: $errorHandler);
+
+        // Le contrôle d'hôte, en tête du trafic : vide, l'allow-list ne le désactive
+        // qu'en développement. Voir TrustedHostFactory.
         $stack->add(middleware: TrustedHostFactory::middleware($this->config, self::isProduction($this->env)));
 
         // Limitation de débit de TOUT le trafic (NET-01) : après le contrôle
         // d'hôte, pour qu'un Host forgé ne consomme aucun jeton, et avant le
         // routage — un client au-delà de son quota n'atteint ni le Shield, ni la
         // base, ni le monolithe. Voir RateLimitFactory.
-        $rateLimit = RateLimitFactory::middleware(
-            $this->config,
-            $this->securityContext,
-            $this->responseFactory,
-            $this->logger,
-        );
+        $rateLimit = $limits->traffic();
         if ($rateLimit !== null) {
             $stack->add(middleware: $rateLimit);
         }
@@ -281,6 +309,34 @@ final readonly class AppKernelFactory
         $stack->add(middleware: new SecureHeadersMiddleware());
 
         return $stack;
+    }
+
+    /**
+     * Ce que la passerelle dit d'elle-même, puis le comptage du trafic.
+     *
+     * Les sondes et la page des métriques passent avant le contrôle d'hôte — une sonde
+     * Kubernetes porte l'adresse du pod en Host —, avant le quota, et avant le
+     * comptage : elles ne sont pas du trafic, et ne partent jamais vers le monolithe.
+     */
+    private function mountObservability(MiddlewareStack $stack, RateLimitFactory $limits): void
+    {
+        $metrics = $this->observability->metrics;
+        $stack->add(middleware: $this->observability->metricsPage());
+
+        // `/readyz` ne coûte rien tant qu'aucune dépendance n'est indispensable, et ne doit
+        // alors pas dépendre de Redis, où vivent les seaux.
+        $probeLimit = HealthFactory::required($this->config) === [] ? null : $limits->readiness();
+        if ($probeLimit !== null) {
+            $stack->add(middleware: $probeLimit);
+        }
+
+        $stack->add(middleware: $this->observability->probes(HealthFactory::readiness(
+            $this->config,
+            $this->pool,
+            $this->cache,
+            $metrics,
+        )));
+        $stack->add(middleware: new TracingMiddleware(metrics: $metrics));
     }
 
     /**

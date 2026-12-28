@@ -30,6 +30,22 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 
 ### Ajouté
 
+- **Les sondes de l'orchestrateur** : `/healthz` (le worker répond) et `/readyz` (l'instance peut recevoir du
+  trafic). Aucune dépendance n'est indispensable par défaut, et aucune n'est alors interrogée : la passerelle
+  relaie sans Redis ni base, et une dépendance que toutes les instances partagent les retirerait toutes à la fois.
+  `READINESS_REQUIRED` nomme celles dont un déploiement ne se passe pas (`cache`, `db.pool`).
+- **L'arrêt propre** : à `SIGTERM`, `/readyz` répond 503 pendant `CADDY_SHUTDOWN_DELAY` (5 s dans le compose)
+  avant que les ports ne ferment, puis les requêtes en cours ont `CADDY_GRACE_PERIOD` (25 s) pour finir. Docker
+  attend 35 s avant de tuer le conteneur. Sous Kubernetes, le hook `preStop` crée `/tmp/waffle-draining`
+  (`README.md`).
+- **Les métriques, au format Prometheus** : `/waffle-metrics` donne le trafic sous le statut que le client a
+  reçu, les verdicts du Shield, l'état du disjoncteur de l'amont, les refus du limiteur et la mémoire du worker.
+  Fermée par défaut : `METRICS_TOKEN` l'ouvre, et le rapport détaillé de `/readyz` avec elle. L'image embarque
+  APCu, dont la mémoire partagée porte les compteurs.
+- **`CADDY_GLOBAL_OPTIONS`** ajoute des options globales à Caddy sans changer l'image : une mesure y met
+  `metrics` pour lire la file d'attente de FrankenPHP.
+- **`bin/export-image.sh`** construit et contrôle l'image de production sur un framework non publié : la liste
+  des paquets vient du `composer.json`, plus de la documentation.
 - **L'image de production sur un framework non publié** (D1 a) : l'étage `builder-export` du
   `docker/Dockerfile` installe les paquets `waffle-commons` depuis un export propre du monorepo (les commits
   qu'il enregistre, exportés par son `bench/scripts/clean-export.py`), le reste depuis `composer.lock`. L'image
@@ -147,6 +163,11 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
   acceptée, et le message ne reprend jamais le DSN.
 - **La taille du pool PDO n'est passée que réglée** (`DB_POOL_SIZE`) : absente ou fautive, le pool garde son
   propre défaut, que la passerelle ne recopie plus.
+- **La passerelle répond elle-même à `/healthz` et à `/readyz`**, qui partaient vers le monolithe : un monolithe
+  qui sert ces deux chemins ne les reçoit plus à travers elle.
+- **Les sondes ne comptent pas dans le quota du trafic.** Quand `READINESS_REQUIRED` lui fait interroger une
+  dépendance, `/readyz` a son propre seau (`waffle.security.rate_limit.probes.*` : 300 requêtes par minute, par
+  source et par instance). La sonde du compose passe de `/__ecoshield/health` à `/healthz`.
 - **Une base qui ne répond plus ne garde plus un worker** : la route reprise rend 503 quand une connexion ne
   s'ouvre pas en 2 s (`DB_CONNECT_TIMEOUT` ; PDO attendait 30 s), quand une requête dépasse 5 s
   (`DB_STATEMENT_TIMEOUT_MS`) ou quand la base n'acquitte plus un envoi pendant 5 s

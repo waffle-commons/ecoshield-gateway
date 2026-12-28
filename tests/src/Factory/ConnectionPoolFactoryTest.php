@@ -6,6 +6,7 @@ namespace AppTests\Factory;
 
 use App\Factory\ConnectionPoolFactory;
 use AppTests\Helper\StubConfig;
+use AppTests\Helper\TestDatabase;
 use PDO;
 use PDOException;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -175,6 +176,31 @@ final class ConnectionPoolFactoryTest extends TestCase
             'waffle.database.statement_timeout_ms' => 'cinq secondes',
         ])));
         self::assertNull(ConnectionPoolFactory::sessionSql(new StubConfig(['waffle.database.driver' => 'mysql'])));
+    }
+
+    /**
+     * Contre un vrai PostgreSQL : la base coupe elle-même une requête trop longue, et la
+     * connexion prêtée reste utilisable.
+     */
+    #[Test]
+    public function the_database_cuts_a_statement_that_runs_too_long(): void
+    {
+        $pdo = ConnectionPoolFactory::create(new StubConfig([
+            ...TestDatabase::settings(),
+            'waffle.database.statement_timeout_ms' => '200',
+        ]))->acquire()->pdo();
+        $started = hrtime(true);
+
+        try {
+            $pdo->query('SELECT pg_sleep(5)');
+            self::fail('Une requête de 5 s doit être coupée à 200 ms.');
+        } catch (PDOException $cut) {
+            // 57014 : query_canceled.
+            self::assertSame('57014', $cut->getCode());
+            self::assertLessThan(2.0, (hrtime(true) - $started) / 1_000_000_000);
+        }
+
+        self::assertNotFalse($pdo->query('SELECT 1'));
     }
 
     /**

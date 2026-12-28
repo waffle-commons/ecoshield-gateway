@@ -189,8 +189,25 @@ un Redis en clair sont refusés.
 
 Le mode worker garde les services en mémoire d'une requête à l'autre : un état résiduel devient une
 fuite de données entre clients. L'audit `igor-php` vérifie cette propriété et **bloque la
-publication à la moindre alerte** : actuellement **24 fichiers de services audités, 24 sans état,
+publication à la moindre alerte** : actuellement **28 fichiers de services audités, 28 sans état,
 0 KO, 0 avertissement** (igor 0.11.0).
+
+### Métriques et sondes : rien sans le jeton
+
+La page des métriques (`/waffle-metrics`) et le rapport détaillé de `/readyz` décrivent la passerelle :
+son débit, ses refus, l'état des dépendances déclarées indispensables. Ils ne se donnent qu'au jeton porteur
+`METRICS_TOKEN`, comparé en temps constant, ou à une adresse de connexion exacte de
+`waffle.telemetry.metrics.allowed_ips`, vide par défaut. **Sans jeton configuré, la page est fermée à
+tous.** Un jeton faible refuse le démarrage, dans tout environnement.
+
+Un appel refusé ne révèle pas la page : il suit son chemin, comme toute autre requête, vers le
+monolithe. Quand il présentait un mauvais jeton, un avertissement au journal nomme le client. L'adresse
+n'est pas le bon choix derrière un répartiteur de charge, où toutes les connexions ont la sienne.
+
+`/healthz` et `/readyz` répondent à tous, avec leur seul statut, et avant le contrôle d'hôte : une sonde
+d'orchestrateur porte l'adresse du conteneur en `Host`. Par défaut, elles n'interrogent aucune dépendance.
+Quand `READINESS_REQUIRED` en déclare une, chaque appel de `/readyz` l'interroge : la sonde a alors son
+propre seau (300 requêtes par minute, par source et par instance).
 
 ### Erreurs sans divulgation
 
@@ -272,8 +289,8 @@ réseau interne.
 | Contrôle | Statut |
 |---|---|
 | Analyse statique (Mago : lint, analyse, périmètre) | 0 diagnostic, aucune ligne de base tolérée |
-| Tests | 189 tests, **100 %** de couverture des lignes ; ceux du pool, du disjoncteur et du limiteur contre un vrai Redis |
-| Sûreté en mode worker (`igor-php` 0.11.0) | **0 KO** sur 24 fichiers · 24 sans état · 0 avertissement |
+| Tests | 227 tests, **100 %** de couverture des lignes ; ceux du pool Redis, du disjoncteur et du limiteur contre un vrai Redis, les délais de la base contre un vrai PostgreSQL |
+| Sûreté en mode worker (`igor-php` 0.11.0) | **0 KO** sur 28 fichiers · 28 sans état · 0 avertissement |
 | Périmètre (k6 + socket brute) | **280/280** assertions, aucun désync (laboratoire, image de production de la `0.2.0`) |
 | Redis en TLS (`bench/scripts/redis-tls-probe.sh`) | **6 cas sur 6** conformes pour les deux clients (laboratoire, image de production sur la `0.1.0-beta8` non publiée, décembre 2026) |
 | Audit des dépendances (`composer audit`) | intégré à la CI |

@@ -45,8 +45,9 @@ composer igor     # sûreté en mode worker
 | `igor` | **0 KO** | Un état résiduel en mode worker est une fuite de données entre clients |
 
 Les tests du pool Redis, du disjoncteur et du limiteur parlent à un **vrai Redis** : leurs scripts
-Lua atomiques ne se simulent pas. `ECOSHIELD_TEST_REDIS_DSN` le désigne (`phpunit.xml` vise le
-service `waffle-redis` du monorepo ; la CI démarre le sien).
+Lua atomiques ne se simulent pas. Celui des délais de la base parle à un **vrai PostgreSQL**, et n'y
+écrit rien. `ECOSHIELD_TEST_REDIS_DSN` et `ECOSHIELD_TEST_DATABASE_URL` les désignent (`phpunit.xml`
+vise les services `waffle-redis` et `waffle-postgres` du monorepo ; la CI démarre les siens).
 
 **Correction native, jamais suppression.** Une alerte de l'analyseur se résout par un type juste ou
 une refonte — pas par une annotation d'exclusion, un `mixed` ou une ligne de base. La seule exception
@@ -114,29 +115,17 @@ le reste de `composer.lock`, et Composer ne met à jour que les premiers et leur
 ne diffère que par là de celle du compose. Elle porte les deux commits en étiquettes
 (`io.waffle-commons.umbrella`, `org.opencontainers.image.revision`).
 
-La passerelle s'exporte depuis un commit, jamais depuis l'arbre de travail : commiter d'abord. Depuis
-la racine de ce dépôt (`clean-export.py` refuse un dossier de sortie qui existe déjà) :
+La passerelle s'exporte depuis un commit, jamais depuis l'arbre de travail : commiter d'abord. Le
+dossier donné ne doit pas exister, et vit hors du monorepo :
 
 ```bash
-EXPORT="$(mktemp -d)"   # hors du monorepo
-../../bench/scripts/clean-export.py export --out "$EXPORT/umbrella" \
-  --only cache --only config --only container --only contracts --only data --only error-handler \
-  --only http --only http-client --only log --only pipeline --only routing --only runtime \
-  --only security --only utils --only waffle \
-  --gateway . --gateway-commit HEAD --gateway-out "$EXPORT/gateway"
-sha() { python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["sha"])' \
-  "$EXPORT/gateway/EXPORT-MANIFEST.json" "$1"; }
-docker build -f "$EXPORT/gateway/docker/Dockerfile" --target prod \
-  --build-arg APP_BUILDER=builder-export --build-context framework="$EXPORT/umbrella" \
-  --label "io.waffle-commons.umbrella=$(sha umbrella)" --label "org.opencontainers.image.revision=$(sha gateway)" \
-  -t ecoshield-gateway:prod-export "$EXPORT/gateway"
-../../bench/scripts/clean-export.py check-image ecoshield-gateway:prod-export --record "$EXPORT/image-check.json"
+bin/export-image.sh "$(mktemp -d)/export"
 ```
 
-Les `--only` sont les paquets `waffle-commons` du `composer.json` : un paquet absent de l'export
-arrête la construction (« paquet absent de l'export »). La pile tourne ensuite sur cette image, la
-surcharge `docker-compose.export.yml` en dernier, qui ne la reconstruit pas et ne la tire d'aucun
-registre :
+Le script exporte les paquets `waffle-commons` que le `composer.json` enregistré exige, construit
+l'image `ecoshield-gateway:prod-export` et refuse celle qui porterait un fichier interdit. La pile
+tourne ensuite sur cette image, la surcharge `docker-compose.export.yml` en dernier, qui ne la
+reconstruit pas et ne la tire d'aucun registre :
 
 ```bash
 GATEWAY_IMAGE=ecoshield-gateway:prod-export docker compose \

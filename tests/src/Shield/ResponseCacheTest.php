@@ -9,6 +9,7 @@ use App\Shield\CacheKey;
 use App\Shield\CachePolicy;
 use App\Shield\CacheVerdict;
 use App\Shield\ResponseCache;
+use AppTests\Helper\RecordingMetrics;
 use AppTests\Helper\WarningRecorder;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -76,6 +77,34 @@ final class ResponseCacheTest extends TestCase
         self::assertSame('{"ok":true}', (string) $hit->getBody());
         self::assertSame('application/json', $hit->getHeaderLine('Content-Type'));
         self::assertSame('HIT', $hit->getHeaderLine('X-EcoShield-Cache'));
+    }
+
+    /** La part du trafic servie sans le monolithe se lit dans les métriques, verdict par verdict. */
+    #[Test]
+    public function each_answer_is_counted_under_its_verdict(): void
+    {
+        $metrics = new RecordingMetrics();
+        $shield = new ResponseCache(
+            cache: new ArrayCache(),
+            streams: new StreamFactory(),
+            maxBodyBytes: 16,
+            metrics: $metrics,
+        );
+        $template = new ResponseFactory()->createResponse();
+
+        // Un échec de lecture ne compte rien : la réponse qui suit porte le verdict.
+        self::assertNull($shield->lookup($this->request(), $template));
+        $shield->store($this->request(), $this->response())->getStatusCode();
+        self::assertNotNull($shield->lookup($this->request(), $template));
+        $shield->store($this->request('POST'), $this->response())->getStatusCode();
+        $shield
+            ->store($this->request(uri: 'http://gw.local/long'), $this->response(body: str_repeat('x', 17)))
+            ->getStatusCode();
+
+        self::assertSame(
+            [['verdict' => 'MISS'], ['verdict' => 'HIT'], ['verdict' => 'BYPASS'], ['verdict' => 'STREAM']],
+            $metrics->labelsOf(ResponseCache::RESPONSES_METRIC),
+        );
     }
 
     #[Test]

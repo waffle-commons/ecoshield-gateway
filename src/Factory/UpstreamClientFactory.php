@@ -8,7 +8,6 @@ use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\StreamFactoryInterface;
 use Psr\Http\Message\UriInterface;
-use Psr\Log\LoggerInterface;
 use Waffle\Commons\Contracts\CircuitBreaker\CircuitBreakerPolicy;
 use Waffle\Commons\Contracts\CircuitBreaker\CircuitStateStorageInterface;
 use Waffle\Commons\Contracts\Config\ConfigInterface;
@@ -30,7 +29,8 @@ use Waffle\Commons\HttpClient\Security\SsrfGuard;
  * `waffle.http_client.resilience.*` et `waffle.http_client.breaker.*` (app.yaml),
  * les clés du squelette du framework ; une clé absente prend la valeur par défaut
  * du contrat. L'état du disjoncteur vit dans Redis : tous les workers, et toutes
- * les instances, voient le même circuit.
+ * les instances, voient le même circuit. Ce que vit le circuit se lit dans le journal
+ * et dans les métriques (`waffle_circuit_*`), sous le nom de l'origine de l'amont.
  *
  * Une passerelle ne rejoue JAMAIS une méthode non idempotente : elle ne connaît
  * pas la sémantique de l'amont, et un POST rejoué peut dupliquer une commande.
@@ -59,7 +59,7 @@ final class UpstreamClientFactory
         UriInterface $upstream,
         ResponseFactoryInterface $responseFactory,
         StreamFactoryInterface $streamFactory,
-        LoggerInterface $logger,
+        CircuitObservers $observers,
     ): RetryingClient {
         $storage = $config->getBool(self::BREAKER . 'enabled') === true ? self::circuitStorage($config) : null;
         $guard = new SsrfGuard(allowedHosts: self::allowedHosts($upstream->getHost()));
@@ -68,7 +68,7 @@ final class UpstreamClientFactory
             new Client($responseFactory, $streamFactory, $guard)->withTimeouts(self::timeouts($config)),
             $config,
             $storage,
-            $logger,
+            $observers,
         );
     }
 
@@ -94,21 +94,16 @@ final class UpstreamClientFactory
 
     /**
      * Enveloppe `$transport` dans les reprises et, avec un stockage, dans le
-     * disjoncteur. Une panne du stockage laisse passer, avec un avertissement.
+     * disjoncteur. Une panne du stockage laisse passer, et `$observers` la signale.
      */
     public static function resilient(
         ClientInterface $transport,
         ConfigInterface $config,
         ?CircuitStateStorageInterface $storage,
-        LoggerInterface $logger,
+        CircuitObservers $observers,
     ): RetryingClient {
         if ($storage !== null) {
-            $transport = new CircuitBreakerClient(
-                $transport,
-                $storage,
-                self::breakerPolicy($config),
-                new CircuitObservers(logger: $logger),
-            );
+            $transport = new CircuitBreakerClient($transport, $storage, self::breakerPolicy($config), $observers);
         }
 
         return new RetryingClient($transport, self::retryPolicy($config));

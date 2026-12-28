@@ -37,6 +37,8 @@ services:
       APP_DEBUG: 'true'
       # En développement, les routes de démonstration sont ouvertes.
       ECOSHIELD_RESCUE: '1'
+      # Aucun répartiteur à prévenir : un redémarrage n'attend pas la bascule.
+      CADDY_SHUTDOWN_DELAY: '0s'
     # Le code est monté depuis l'hôte, var/ compris (bin/framework-local.sh y
     # dépose le framework non publié) : le durcissement de la production ne
     # s'applique pas ici. `!reset` et `!override` remplacent les listes de la

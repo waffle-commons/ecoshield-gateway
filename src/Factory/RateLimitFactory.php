@@ -4,13 +4,17 @@ declare(strict_types=1);
 
 namespace App\Factory;
 
+use App\Middleware\OnlyOnPathsMiddleware;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Log\LoggerInterface;
 use Waffle\Commons\Contracts\Auth\SecurityContextInterface;
 use Waffle\Commons\Contracts\Config\ConfigInterface;
 use Waffle\Commons\Contracts\RateLimit\TokenBucket;
+use Waffle\Commons\Contracts\Telemetry\Metrics\MetricsRegistryInterface;
+use Waffle\Commons\Contracts\Telemetry\Metrics\NullMetricsRegistry;
 use Waffle\Commons\Data\RateLimit\RedisLimiterStateStorage;
 use Waffle\Commons\Http\ClientIp\TrustedProxyClientIpResolver;
+use Waffle\Commons\Pipeline\Middleware\ProbeMiddleware;
 use Waffle\Commons\Security\Middleware\RateLimitMiddleware;
 use Waffle\Commons\Security\RateLimit\RateLimiter;
 use Waffle\Commons\Security\RateLimit\StorageFailureMode;
@@ -26,45 +30,101 @@ use Waffle\Commons\Security\RateLimit\StorageFailureMode;
  * répartiteur de charge non déclaré, tous les clients partageraient son seau.
  * Redis indisponible : `on_storage_failure` (open par défaut, la disponibilité
  * prime, avec un avertissement dans le journal).
+ *
+ * `/readyz` a son propre seau quand elle interroge une dépendance
+ * ({@see HealthFactory}) : elle passe avant celui du trafic. Aucun middleware (null)
+ * quand `waffle.security.rate_limit.enabled` n'est pas vrai. Chaque refus est
+ * journalisé et compté (`waffle_ratelimit_denials_total`).
  */
-final class RateLimitFactory
+final readonly class RateLimitFactory
 {
     private const string KEY = 'waffle.security.rate_limit.';
+
+    private const string PROBE_KEY = self::KEY . 'probes.';
 
     /** Préfixe des seaux dans Redis, à côté du `ecoshield:` du Shield. */
     private const string BUCKET_PREFIX = 'ecoshield:ratelimit:';
 
-    /** Pas de middleware (null) quand `waffle.security.rate_limit.enabled` n'est pas vrai. */
-    public static function middleware(
-        ConfigInterface $config,
-        SecurityContextInterface $securityContext,
-        ResponseFactoryInterface $responseFactory,
-        LoggerInterface $logger,
-    ): ?RateLimitMiddleware {
-        if ($config->getBool(self::KEY . 'enabled') !== true) {
-            return null;
-        }
+    private const int DEFAULT_CAPACITY = 600;
 
-        $limiter = new RateLimiter(
-            new RedisLimiterStateStorage(
-                RedisPoolFactory::create($config->getString(self::KEY . 'redis_dsn') ?? RedisPoolFactory::DEFAULT_DSN),
+    /** Cinq sondes par seconde et par source : un répartiteur en envoie une. */
+    private const int DEFAULT_PROBE_CAPACITY = 300;
+
+    private const int DEFAULT_PERIOD_SECONDS = 60;
+
+    public function __construct(
+        private ConfigInterface $config,
+        private SecurityContextInterface $securityContext,
+        private ResponseFactoryInterface $responseFactory,
+        private LoggerInterface $logger,
+        private MetricsRegistryInterface $metrics = new NullMetricsRegistry(),
+    ) {}
+
+    /** Le limiteur de tout le trafic. */
+    public function traffic(): ?RateLimitMiddleware
+    {
+        return $this->enabled()
+            ? $this->limit(
                 self::BUCKET_PREFIX,
-            ),
-            new TokenBucket(
-                $config->getInt(self::KEY . 'capacity') ?? 600,
-                $config->getInt(self::KEY . 'period_seconds') ?? 60,
-            ),
-            StorageFailureMode::tryFrom($config->getString(self::KEY . 'on_storage_failure') ?? '')
-            ?? StorageFailureMode::Open,
-            $logger,
+                $this->bucket(self::KEY, self::DEFAULT_CAPACITY),
+                StorageFailureMode::tryFrom($this->config->getString(self::KEY . 'on_storage_failure') ?? '')
+                ?? StorageFailureMode::Open,
+            )
+            : null;
+    }
+
+    /**
+     * Le seau de `/readyz`, compté par source et par instance : un répartiteur sonde
+     * toutes les instances depuis une même adresse, et un seau commun les déclarerait
+     * indisponibles toutes à la fois. Une panne de Redis laisse toujours passer : la
+     * disponibilité ne dépend pas du limiteur.
+     */
+    public function readiness(): ?OnlyOnPathsMiddleware
+    {
+        return (
+            $this->enabled()
+                ? new OnlyOnPathsMiddleware(
+                    [ProbeMiddleware::READINESS_PATH],
+                    $this->limit(
+                        sprintf('%sprobe:%s:', self::BUCKET_PREFIX, gethostname()),
+                        $this->bucket(self::PROBE_KEY, self::DEFAULT_PROBE_CAPACITY),
+                        StorageFailureMode::Open,
+                    ),
+                )
+                : null
         );
+    }
+
+    private function enabled(): bool
+    {
+        return $this->config->getBool(self::KEY . 'enabled') === true;
+    }
+
+    private function bucket(string $key, int $capacity): TokenBucket
+    {
+        return new TokenBucket(
+            $this->config->getInt($key . 'capacity') ?? $capacity,
+            $this->config->getInt($key . 'period_seconds') ?? self::DEFAULT_PERIOD_SECONDS,
+        );
+    }
+
+    private function limit(string $prefix, TokenBucket $bucket, StorageFailureMode $onFailure): RateLimitMiddleware
+    {
+        $dsn = $this->config->getString(self::KEY . 'redis_dsn') ?? RedisPoolFactory::DEFAULT_DSN;
 
         return new RateLimitMiddleware(
-            $limiter,
-            self::clientIp($config),
-            $securityContext,
-            $responseFactory,
-            logger: $logger,
+            new RateLimiter(
+                new RedisLimiterStateStorage(RedisPoolFactory::create($dsn), $prefix),
+                $bucket,
+                $onFailure,
+                $this->logger,
+                $this->metrics,
+            ),
+            self::clientIp($this->config),
+            $this->securityContext,
+            $this->responseFactory,
+            logger: $this->logger,
+            metrics: $this->metrics,
         );
     }
 
@@ -76,23 +136,11 @@ final class RateLimitFactory
 
     /**
      * `TRUSTED_PROXIES` : adresses ou plages CIDR séparées par des virgules.
-     * `%env(...)%` rend une chaîne, ou `null` quand la variable n'existe pas ;
-     * les entrées vides sont ignorées.
      *
      * @return list<string>
      */
     public static function trustedProxies(ConfigInterface $config): array
     {
-        $proxies = [];
-        foreach (explode(',', $config->getString('gateway.trusted_proxies') ?? '') as $entry) {
-            $proxy = mb_trim($entry);
-            if ($proxy === '') {
-                continue;
-            }
-
-            $proxies[] = $proxy;
-        }
-
-        return $proxies;
+        return ConfigList::commaSeparated($config, 'gateway.trusted_proxies');
     }
 }

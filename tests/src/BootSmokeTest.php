@@ -6,10 +6,12 @@ namespace AppTests;
 
 use App\Factory\AppKernelFactory;
 use App\Kernel;
+use AppTests\Helper\TestRedis;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Server\MiddlewareInterface;
 use RuntimeException;
 use Waffle\Commons\Config\DotEnv;
@@ -147,6 +149,100 @@ final class BootSmokeTest extends TestCase
         self::assertSame('ecoshield', $payload['gateway']);
         // Le limiteur est monté dans le vrai pipeline, avec la capacité livrée.
         self::assertSame('600', $response->getHeaderLine('RateLimit-Limit'));
+    }
+
+    /**
+     * Les sondes de l'orchestrateur (OPS-01) répondent avant le contrôle d'hôte, un
+     * kubelet portant l'adresse du pod en Host, et sans aucune dépendance : ni quota
+     * (ses seaux vivent dans Redis), ni base.
+     */
+    #[Test]
+    public function the_orchestrator_probes_answer_whatever_the_host_and_without_any_dependency(): void
+    {
+        $kernel = self::kernel([
+            'CACHE_ADAPTER' => 'redis',
+            'REDIS_DSN' => 'redis://127.0.0.1:1',
+            'DB_HOST' => '127.0.0.1',
+            'DB_PORT' => '1',
+        ]);
+
+        foreach (['/healthz', '/readyz'] as $path) {
+            $response = $kernel->handle(
+                new ServerRequestFactory()
+                    ->createServerRequest('GET', 'http://10.0.0.7' . $path, self::peer())
+                    ->withHeader('Host', '10.0.0.7'),
+            );
+
+            self::assertSame(200, $response->getStatusCode(), $path);
+            self::assertSame('{"status":"ok"}', (string) $response->getBody(), $path);
+            self::assertFalse($response->hasHeader('RateLimit-Limit'), $path);
+        }
+    }
+
+    /**
+     * Déclarée indispensable, une dépendance retire l'instance quand elle tombe. La sonde
+     * l'interroge alors, et a donc son propre seau, que la panne de Redis laisse passer.
+     */
+    #[Test]
+    public function a_required_dependency_decides_the_readiness_of_the_instance(): void
+    {
+        $answers = [];
+        foreach ([TestRedis::dsn() => '300', 'redis://127.0.0.1:1' => ''] as $dsn => $quota) {
+            $response = self::kernel([
+                'CACHE_ADAPTER' => 'redis',
+                'REDIS_DSN' => $dsn,
+                'READINESS_REQUIRED' => 'cache',
+            ])->handle(new ServerRequestFactory()->createServerRequest('GET', 'http://localhost/readyz', self::peer()));
+
+            self::assertSame($quota, $response->getHeaderLine('RateLimit-Limit'));
+            $answers[] = $response->getStatusCode();
+        }
+
+        self::assertSame([200, 503], $answers);
+    }
+
+    /**
+     * Le trafic se compte sous le statut que reçoit le client : un Host refusé est un
+     * 400, un monolithe injoignable un 502, jamais un 500 de plus.
+     */
+    #[Test]
+    public function the_metrics_page_counts_what_the_clients_received(): void
+    {
+        apcu_clear_cache();
+        $token = bin2hex(random_bytes(32));
+        $kernel = self::kernel(['METRICS_TOKEN' => $token, 'UPSTREAM_URL' => self::deadUpstream()]);
+        $get = static fn(string $url, string $authorization = ''): ResponseInterface => $kernel->handle(
+            new ServerRequestFactory()
+                ->createServerRequest('GET', $url, self::peer())
+                ->withHeader('Authorization', $authorization),
+        );
+
+        $get('http://localhost/__ecoshield/health');
+        $get('http://evil.example/');
+        $get('http://localhost/healthz');
+        // Sans le jeton, la page est un chemin comme un autre : elle part vers l'amont, mort ici.
+        self::assertSame(502, $get('http://localhost/waffle-metrics')->getStatusCode());
+
+        $page = $get('http://localhost/waffle-metrics', 'Bearer ' . $token);
+        self::assertSame(200, $page->getStatusCode());
+        $counted = [];
+        foreach (explode("\n", (string) $page->getBody()) as $line) {
+            if (!str_starts_with($line, 'waffle_http_requests_total{')) {
+                continue;
+            }
+
+            $counted[] = $line;
+        }
+        sort($counted);
+
+        self::assertSame(
+            [
+                'waffle_http_requests_total{method="GET",status="200"} 1',
+                'waffle_http_requests_total{method="GET",status="400"} 1',
+                'waffle_http_requests_total{method="GET",status="502"} 1',
+            ],
+            $counted,
+        );
     }
 
     #[Test]
@@ -294,6 +390,15 @@ final class BootSmokeTest extends TestCase
     private static function registry(array $overrides = []): array
     {
         return array_merge(new DotEnv(self::root())->load(), getenv(), $overrides);
+    }
+
+    /**
+     * Un amont où rien n'écoute, neuf à chaque exécution : le disjoncteur garde l'état de
+     * chaque origine dans Redis, et celui d'un passage précédent répondrait 503.
+     */
+    private static function deadUpstream(): string
+    {
+        return sprintf('http://127.%d.%d.%d:1', random_int(1, 254), random_int(0, 255), random_int(1, 254));
     }
 
     /**

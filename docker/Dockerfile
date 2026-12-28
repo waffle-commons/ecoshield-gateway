@@ -51,9 +51,12 @@ ENV APP_ENV=prod \
 # moteur. Le pool est par ailleurs PARESSEUX — sans `DB_HOST`, aucune connexion
 # n'est jamais ouverte et la démonstration par défaut garde exactement son
 # empreinte d'avant.
+#
+# `apcu` : les compteurs de `/waffle-metrics` vivent dans sa mémoire partagée, commune à
+# tous les workers de l'instance.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git unzip libyaml-dev libpq-dev \
-    && install-php-extensions opcache intl yaml redis pdo_pgsql \
+    && install-php-extensions opcache intl yaml redis pdo_pgsql apcu \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 COPY docker/frankenphp/Caddyfile /etc/caddy/Caddyfile

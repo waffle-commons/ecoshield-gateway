@@ -14,6 +14,30 @@ waffle:
     - 127.0.0.1
     - gateway
 
+  # Sondes de l'orchestrateur (OPS-01, RFC-023), répondues par la passerelle et jamais
+  # relayées : `/healthz` (le worker répond) et `/readyz` (l'instance peut recevoir du
+  # trafic). READINESS_REQUIRED nomme les dépendances indispensables, séparées par des
+  # virgules, `cache` (Redis) ou `db.pool` (la base) : `/readyz` les interroge, et celle
+  # qui ne répond pas retire l'instance du répartiteur. Vide par défaut, et alors aucune
+  # n'est interrogée : la passerelle relaie sans Redis ni base, et toutes les instances
+  # les partagent, donc partiraient ensemble. Tant que le fichier `drain_marker` existe,
+  # `/readyz` répond 503 : le hook preStop d'un pod le crée avant SIGTERM. Sans hook,
+  # CADDY_SHUTDOWN_DELAY fait la même bascule (docker/frankenphp/Caddyfile).
+  health:
+    required: '%env(READINESS_REQUIRED)%'
+    drain_marker: '/tmp/waffle-draining'
+
+  # Accès à la page des métriques (`/waffle-metrics`, format Prometheus) et au rapport
+  # détaillé de `/readyz` : le jeton porteur METRICS_TOKEN (`openssl rand -hex 32` ; un
+  # jeton faible refuse le démarrage) ou une adresse de connexion exacte de
+  # `allowed_ips`. Sans l'un ni l'autre, `/waffle-metrics` est un chemin comme un autre,
+  # relayé au monolithe. Derrière un répartiteur, chaque client a son adresse : utiliser
+  # le jeton, et laisser la liste vide.
+  telemetry:
+    metrics:
+      token: '%env(METRICS_TOKEN)%'
+      allowed_ips: []
+
   # Niveau 1 : la passerelle ne porte pas d'ABAC (voir AnonymousSecurityContext).
   # Les contrôleurs déclarent #[PublicAccess] explicitement.
   security:
@@ -31,6 +55,12 @@ waffle:
       period_seconds: 60
       on_storage_failure: 'open'
       redis_dsn: '%env(REDIS_DSN)%'
+      # Le seau de `/readyz`, monté quand READINESS_REQUIRED lui fait interroger une
+      # dépendance : par source et par instance, cinq sondes par seconde. Une panne de
+      # Redis le laisse toujours passer. `/healthz` n'en a pas.
+      probes:
+        capacity: 300
+        period_seconds: 60
 
   paths:
     # La racine de l'application, où le kernel du framework la lit. Ce n'est pas
