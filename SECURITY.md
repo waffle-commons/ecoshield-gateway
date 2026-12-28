@@ -35,13 +35,14 @@ Le crédit est donné au rapporteur dans l'avis publié, sauf demande contraire.
 
 ## 🔖 Versions supportées
 
-Ce projet est en **alpha** : la `0.2.0`, construite sur `waffle-commons` `0.1.0-beta7`, est en
-préparation. Seule la dernière version publiée reçoit des correctifs ; il n'y a ni version LTS ni
-rétroportage. Le numéro de version décrit la passerelle, pas le framework.
+Ce projet est en **alpha** : la dernière version publiée est la `0.2.0`, construite sur
+`waffle-commons` `0.1.0-beta7` ; la `0.3.0` (bêta) est en préparation. Seule la dernière version publiée
+reçoit des correctifs ; il n'y a ni version LTS ni rétroportage. Le numéro de version décrit la
+passerelle, pas le framework.
 
 | Version | Supportée |
 |---|---|
-| `0.1.x` (dernière publiée) | ✅ — remplacée par la `0.2.x` à sa publication |
+| `0.2.x` (dernière publiée) | ✅ — remplacée par la `0.3.x` à sa publication |
 | Antérieures | ❌ |
 
 Le framework sous-jacent suit son propre cycle : voir la politique de
@@ -143,6 +144,17 @@ L'adresse n'est lue dans `X-Forwarded-For` que si la connexion vient d'un proxy 
 - **Disjoncteur partagé.** Quand l'amont échoue en série, la passerelle cesse de l'appeler et répond
   **503** en quelques millisecondes, jusqu'à un essai après la période de refroidissement.
 
+### Garde SSRF du client amont : un seul hôte exempté
+
+Le client HTTP du framework refuse toute adresse non publique, avant d'ouvrir la connexion (depuis
+`waffle-commons` `0.1.0-beta8`). Le monolithe est par nature une adresse interne : **l'amont configuré
+(`UPSTREAM_URL`) est le seul exempté**, par son nom ou, pour une adresse littérale, par la plage qui ne
+contient qu'elle. Le garde reste strict pour tout le reste.
+
+La première protection reste la conception : **la destination n'est jamais dérivée d'une donnée fournie
+par le client.** `UPSTREAM_URL` est une donnée d'exploitation ; la rendre modifiable par une entrée
+utilisateur choisirait du même coup l'hôte exempté, et transformerait la passerelle en relais.
+
 ### Panne de Redis : la disponibilité d'abord
 
 Redis porte le Shield, le circuit du disjoncteur et les seaux du limiteur. S'il tombe, la passerelle
@@ -230,15 +242,6 @@ qui reste seul juge. Le `SecurityContext` de la passerelle est explicitement ano
 d'accès applicatif. L'authentification de bord relève du framework (`waffle-commons/auth`), que la
 passerelle n'intègre pas.
 
-### Aucune garde SSRF sur le client amont — délibérément
-
-Une garde SSRF rejetterait l'adressage interne (`http://legacy:80`), qui est précisément la raison
-d'être d'une passerelle. La protection ne vient pas d'un filtre mais de la conception : **la
-destination n'est jamais dérivée d'une donnée fournie par le client.**
-
-**Conséquence :** rendre `UPSTREAM_URL` modifiable par une entrée utilisateur transformerait la
-passerelle en relais SSRF. Cette variable est une donnée d'exploitation, jamais applicative.
-
 ### Aucune protection contre le déni de service distribué
 
 Le limiteur borne le débit **par adresse**. Une attaque volumétrique venue de milliers d'adresses
@@ -266,6 +269,24 @@ borne déduite de la configuration : aucune campagne de clients lents n'a tourn�
 **Conséquence :** la limite par connexion et par adresse revient au frontal : un CDN, un WAF, l'ingress,
 ou un proxy inverse qui reçoit la requête entière avant de la transmettre et garde la réponse en mémoire
 tampon.
+
+### Une base figée n'est pas bornée
+
+Une base arrêtée, lente ou injoignable rend un 503 en quelques secondes : la connexion, la requête et
+l'acquittement du réseau ont chacun leur délai (`DB_CONNECT_TIMEOUT`, `DB_STATEMENT_TIMEOUT_MS`,
+`DB_TCP_USER_TIMEOUT_MS`). Une base **figée dont la machine acquitte encore les paquets** (stockage
+bloqué, processus suspendu) n'en déclenche aucun : le pilote PostgreSQL de PHP n'a pas de délai de
+lecture, et une requête sur une connexion déjà ouverte garde son worker jusqu'à ce que la base réponde.
+La limite de 30 s de PHP (`max_execution_time`) n'agit qu'à ce moment-là, et relance alors le worker.
+
+Mesuré sur l'image de production, base suspendue : une lecture attendait encore après 80 s, pendant que
+les autres requêtes passaient ; quand chaque worker tenait une connexion ouverte et que
+`READINESS_REQUIRED` déclarait `db.pool`, deux appels de `/readyz` ont suffi à occuper les deux workers,
+et la passerelle ne répondait plus, `/healthz` compris. Tout est reparti dès que la base a répondu.
+
+**Conséquence :** la sonde de vivacité doit pouvoir redémarrer l'instance (sous Kubernetes,
+`livenessProbe` sur `/healthz`) : les connexions neuves, elles, échouent en 2 s. Un PgBouncer devant la
+base, avec son `query_timeout`, borne ce cas. Les routes relayées au monolithe ne touchent pas la base.
 
 ### Redis est un composant sensible
 

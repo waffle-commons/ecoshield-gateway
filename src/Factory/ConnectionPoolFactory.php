@@ -34,10 +34,14 @@ use Waffle\Commons\Data\Connection\PDOConnectionPool;
  *
  * ## Bornée dans le temps
  *
- * Une base figée ne doit pas arrêter la passerelle : quand une connexion ne s'ouvre
- * pas, qu'une requête ne rend pas la main ou que le réseau n'acquitte plus rien,
- * l'appel échoue dans son délai et la route reprise répond 503, au lieu de garder
- * un worker. Les valeurs par défaut sont celles du squelette du framework.
+ * Une connexion qui ne s'ouvre pas, une requête trop longue, un réseau qui n'acquitte
+ * plus rien : l'appel échoue dans son délai et la route reprise répond 503, au lieu de
+ * garder un worker. Les valeurs par défaut sont celles du squelette du framework.
+ *
+ * Un cas reste sans borne : une base figée dont la machine acquitte encore les paquets
+ * (stockage bloqué, processus suspendu). Le pilote PostgreSQL de PHP n'a pas de délai de
+ * lecture : sur une connexion déjà ouverte, la requête garde son worker jusqu'à la
+ * réponse (SECURITY.md, « Une base figée n'est pas bornée »).
  */
 final class ConnectionPoolFactory
 {

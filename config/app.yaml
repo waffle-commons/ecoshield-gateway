@@ -99,10 +99,11 @@ waffle:
     # est prêtée sans sonde `SELECT 1` (CARRY-01 du framework) : un aller-retour
     # de moins par lecture. 0 sonde à chaque emprunt ; absente : 500.
     ping_freshness_ms: '%env(DB_PING_FRESHNESS_MS)%'
-    # Les délais d'une base qui ne répond plus : la route reprise rend alors 503 au
-    # lieu de garder un worker. L'ouverture d'une connexion (en secondes, 2 au moins
-    # pour libpq ; absente : 2), la durée d'une requête et l'acquittement d'un paquet
-    # envoyé (en millisecondes ; absentes : 5000, et 0 les coupe).
+    # Les délais d'une base arrêtée, lente ou injoignable : la route reprise rend alors
+    # 503 au lieu de garder un worker. L'ouverture d'une connexion (en secondes, 2 au
+    # moins pour libpq ; absente : 2), la durée d'une requête et l'acquittement d'un
+    # paquet envoyé (en millisecondes ; absentes : 5000, et 0 les coupe). Une base figée
+    # qui acquitte encore les paquets n'en déclenche aucun (SECURITY.md).
     connect_timeout: '%env(DB_CONNECT_TIMEOUT)%'
     statement_timeout_ms: '%env(DB_STATEMENT_TIMEOUT_MS)%'
     tcp_user_timeout_ms: '%env(DB_TCP_USER_TIMEOUT_MS)%'

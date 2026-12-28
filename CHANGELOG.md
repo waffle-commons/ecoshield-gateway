@@ -168,10 +168,14 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
 - **Les sondes ne comptent pas dans le quota du trafic.** Quand `READINESS_REQUIRED` lui fait interroger une
   dépendance, `/readyz` a son propre seau (`waffle.security.rate_limit.probes.*` : 300 requêtes par minute, par
   source et par instance). La sonde du compose passe de `/__ecoshield/health` à `/healthz`.
-- **Une base qui ne répond plus ne garde plus un worker** : la route reprise rend 503 quand une connexion ne
-  s'ouvre pas en 2 s (`DB_CONNECT_TIMEOUT` ; PDO attendait 30 s), quand une requête dépasse 5 s
+- **Une base arrêtée, lente ou injoignable ne garde plus un worker** : la route reprise rend 503 quand une
+  connexion ne s'ouvre pas en 2 s (`DB_CONNECT_TIMEOUT` ; PDO attendait 30 s), quand une requête dépasse 5 s
   (`DB_STATEMENT_TIMEOUT_MS`) ou quand la base n'acquitte plus un envoi pendant 5 s
-  (`DB_TCP_USER_TIMEOUT_MS`). Une reprise dont une requête légitime dure plus longtemps relève la valeur.
+  (`DB_TCP_USER_TIMEOUT_MS`). Une reprise dont une requête légitime dure plus longtemps relève la valeur. Une
+  base figée qui acquitte encore les paquets reste sans borne : `SECURITY.md` donne la mesure et le remède.
+- **`SECURITY.md` et le `README.md` décrivent la garde SSRF telle qu'elle est** depuis la mise à niveau : active,
+  et l'amont configuré est le seul hôte exempté. Ils la disaient encore absente. La table des versions
+  supportées suit la `0.2.0`, publiée.
 - **Le Shield se répartit autour de `ResponseCache`** : `CachePolicy` (ce qui se mutualise), `CacheKey`
   (ce que la clé distingue), `CachedEntry` (la forme d'une entrée, seule vérification d'une valeur
   relue) et `CacheVerdict` (l'en-tête `X-EcoShield-Cache`). `store()` porte `#[\NoDiscard]` : son
@@ -225,6 +229,15 @@ En cours de construction sur `waffle-commons` `0.1.0-beta8`, avant sa publicatio
   ordinateur portable) : construite depuis le monorepo `72d312b` et la passerelle `3729f68`, l'image ne contient
   aucun chemin interdit (14 484 entrées), les deux piles répondent sur la sonde de santé, et le décompte n'a pas
   changé : 20 threads en production (16 workers, 4 ordinaires), 4 sur le banc de mesure (2 et 2).
+- **Les sondes, l'arrêt propre et les métriques, sur l'image de production** (2026-12-28, sur un ordinateur
+  portable ; monorepo `f89f877`, passerelle `136d4f3`, aucun chemin interdit dans 14 533 entrées) : `/healthz` et
+  `/readyz` répondent 200 ; sans jeton, ou avec un mauvais, `/waffle-metrics` part au monolithe comme tout chemin ;
+  120 requêtes parallèles réparties sur 16 workers sont comptées une à une. À `docker stop`, `/readyz` passe à 503
+  pendant que le trafic est encore servi, les ports ferment après 5 s environ, un envoi de 10 s commencé avant
+  l'arrêt reçoit son 200, et le conteneur sort en 0 après 7,4 s.
+- **Une base figée, sur la même image** (2 workers, base suspendue) : ce que `SECURITY.md` rapporte sous « Une base
+  figée n'est pas bornée ». Une instance seule : le redémarrage progressif de deux instances reste à mesurer, comme
+  l'effet du `query_timeout` d'un PgBouncer.
 - **Redis en TLS, par la sonde du laboratoire** (2026-12-11, l'image de l'export) : 6 cas sur 6 conformes, pour
   phpredis comme pour Predis. Le bon certificat et la CA ajoutée par une image dérivée passent ; un mauvais nom
   (« subjectAltName did not match »), une CA inconnue et une CA privée face au seul magasin de l'image
